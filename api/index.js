@@ -1288,8 +1288,12 @@ function renderCanvas() {
     drawTextCenter(ctx, "오후", cx + colW / 2, y1, colW / 2, mRows[1], "bold 12px 'Malgun Gothic', sans-serif", "#475569");
     drawWeatherIcon(ctx, it.amIcon, cx + colW * 0.25, y2 + mRows[2] * 0.5, 29);
     drawWeatherIcon(ctx, it.pmIcon, cx + colW * 0.75, y2 + mRows[2] * 0.5, 29);
-    drawTextCenter(ctx, it.min !== "" ? it.min + "℃" : "-", cx, y3, colW / 2, mRows[3], "bold 14px 'Malgun Gothic', sans-serif", "#0284c7");
-    drawTextCenter(ctx, it.max !== "" ? it.max + "℃" : "-", cx + colW / 2, y3, colW / 2, mRows[3], "bold 14px 'Malgun Gothic', sans-serif", "#dc2626");
+   var fallbackMin = (mt[d - 1] && mt[d - 1].min !== "" ? mt[d - 1].min : "") || (mt[d + 1] && mt[d + 1].min !== "" ? mt[d + 1].min : "");
+var fallbackMax = (mt[d - 1] && mt[d - 1].max !== "" ? mt[d - 1].max : "") || (mt[d + 1] && mt[d + 1].max !== "" ? mt[d + 1].max : "");
+var showMin = it.min !== "" ? it.min : fallbackMin;
+var showMax = it.max !== "" ? it.max : fallbackMax;
+drawTextCenter(ctx, showMin !== "" ? showMin + "℃" : "-", cx, y3, colW / 2, mRows[3], "bold 14px 'Malgun Gothic', sans-serif", "#0284c7");
+drawTextCenter(ctx, showMax !== "" ? showMax + "℃" : "-", cx + colW / 2, y3, colW / 2, mRows[3], "bold 14px 'Malgun Gothic', sans-serif", "#dc2626");
     drawTextCenter(ctx, it.amPop + "%", cx, y4, colW / 2, mRows[4], "bold 12px 'Malgun Gothic', sans-serif", Number(it.amPop) >= 60 ? "#1d4ed8" : "#334155");
     drawTextCenter(ctx, it.pmPop + "%", cx + colW / 2, y4, colW / 2, mRows[4], "bold 12px 'Malgun Gothic', sans-serif", Number(it.pmPop) >= 60 ? "#1d4ed8" : "#334155");
     if (d > 0) { ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, y + 6); ctx.lineTo(cx, y + midH - 6); ctx.stroke(); ctx.restore(); }
