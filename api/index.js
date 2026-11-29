@@ -528,7 +528,7 @@ if ((!taItem || !landItem) && refNow !== now) {
       const subLabel = off === 0 ? "오늘" : off === 1 ? "내일" : off === 2 ? "모레" : `(${dow})`;
       const dateTitle = off <= 2 ? `${dayNum}일(${dow})` : `${dayNum}일`;
       const b = byDate[fmtYmd(dt)], hasShort = b && (b.tmn !== null || b.tmps.length >= 4);
-      if (hasShort && off <= 3) {
+      if (hasShort && off <= 2) {
         midTerm.push({
           dateTitle, subLabel, dow,
           amIcon: skyPtyToIcon(pickDominantSky(b.amSky, b.pmSky), Math.max(0, ...b.amPty)),
