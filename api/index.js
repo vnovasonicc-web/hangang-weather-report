@@ -550,8 +550,8 @@ const midMax = (rawMax !== undefined && rawMax !== null && rawMax !== "") ? Math
 midTerm.push({
   dateTitle, subLabel, dow,
   amIcon: wfTextToIcon(wfAm), pmIcon: wfTextToIcon(wfPm),
-  min: midMin !== "" ? midMin : (b.tmn ?? shortMin),
-  max: midMax !== "" ? midMax : (b.tmx ?? shortMax),
+ min: midMin !== "" ? midMin : (b.tmn ?? shortMin ?? taItem?.[`taMin${idx + 1}`] ?? taItem?.[`taMin${idx - 1}`] ?? ""),
+      max: midMax !== "" ? midMax : (b.tmx ?? shortMax ?? taItem?.[`taMax${idx + 1}`] ?? taItem?.[`taMax${idx - 1}`] ?? ""),
  amPop: landItem?.[`rnSt${idx}Am`] ?? landItem?.[`rnSt${idx}`] ?? 0,
       pmPop: landItem?.[`rnSt${idx}Pm`] ?? landItem?.[`rnSt${idx}`] ?? 0,
     });
