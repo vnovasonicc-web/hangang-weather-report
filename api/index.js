@@ -476,7 +476,19 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       if (mid2.taItem || mid2.landItem) { taItem = mid2.taItem || taItem; landItem = mid2.landItem || landItem; usedTm = tmC[1].d; midErr = mid2.err; }
       else if (mid2.err) midErr = midErr || mid2.err;
     }
-
+if ((!taItem || !landItem) && refNow !== now) {
+  const nh = now.getUTCHours();
+  const nowTm = nh >= 18 ? { d: now, fc: `${fmtYmd(now)}1800` }
+    : nh >= 6 ? { d: now, fc: `${fmtYmd(now)}0600` }
+    : { d: addDaysUtc(now, -1), fc: `${fmtYmd(addDaysUtc(now, -1))}1800` };
+  const midNow = await fetchMidPair(key, nowTm.fc);
+  if (midNow.taItem || midNow.landItem) {
+    taItem = midNow.taItem || taItem;
+    landItem = midNow.landItem || landItem;
+    usedTm = nowTm.d;
+    midErr = null;
+  }
+}
     const byDate = {};
     for (const it of vItems) {
       const d = it.fcstDate;
