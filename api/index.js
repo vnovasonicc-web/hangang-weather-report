@@ -537,20 +537,27 @@ if ((!taItem || !landItem) && refNow !== now) {
           amPop: b.amPop.length ? Math.max(...b.amPop) : 0, pmPop: b.pmPop.length ? Math.max(...b.pmPop) : 0,
         });
       } else {
-        const diff = Math.round((Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()) - Date.UTC(usedTm.getUTCFullYear(), usedTm.getUTCMonth(), usedTm.getUTCDate())) / 86400000);
-        const idx = Math.min(10, Math.max(3, diff));
-        const wfAm = landItem?.[`wf${idx}Am`] || landItem?.[`wf${idx}`] || "구름많음";
-        const wfPm = landItem?.[`wf${idx}Pm`] || landItem?.[`wf${idx}`] || wfAm;
-        midTerm.push({
-          dateTitle, subLabel, dow,
-          amIcon: wfTextToIcon(wfAm), pmIcon: wfTextToIcon(wfPm),
-          min: taItem?.[`taMin${idx}`] ?? (hasShort ? (b.tmn ?? Math.round(Math.min(...b.tmps))) : ""),
-          max: taItem?.[`taMax${idx}`] ?? (hasShort ? (b.tmx ?? Math.round(Math.max(...b.tmps))) : ""),
-          amPop: landItem?.[`rnSt${idx}Am`] ?? landItem?.[`rnSt${idx}`] ?? 0,
-          pmPop: landItem?.[`rnSt${idx}Pm`] ?? landItem?.[`rnSt${idx}`] ?? 0,
-        });
-      }
-    }
+        const diff = off;
+const idx = Math.min(10, Math.max(3, diff));
+const wfAm = landItem?.[`wf${idx}Am`] || landItem?.[`wf${idx}`] || "구름많음";
+const wfPm = landItem?.[`wf${idx}Pm`] || landItem?.[`wf${idx}`] || wfAm;
+const shortMin = hasShort && b.tmps?.length ? Math.round(Math.min(...b.tmps)) : "";
+const shortMax = hasShort && b.tmps?.length ? Math.round(Math.max(...b.tmps)) : "";
+const rawMin = taItem?.[`taMin${idx}`];
+const rawMax = taItem?.[`taMax${idx}`];
+const midMin = (rawMin !== undefined && rawMin !== null && rawMin !== "") ? Math.round(Number(rawMin)) : "";
+const midMax = (rawMax !== undefined && rawMax !== null && rawMax !== "") ? Math.round(Number(rawMax)) : "";
+midTerm.push({
+  dateTitle, subLabel, dow,
+  amIcon: wfTextToIcon(wfAm), pmIcon: wfTextToIcon(wfPm),
+  min: midMin !== "" ? midMin : (b.tmn ?? shortMin),
+  max: midMax !== "" ? midMax : (b.tmx ?? shortMax),
+ amPop: landItem?.[`rnSt${idx}Am`] ?? landItem?.[`rnSt${idx}`] ?? 0,
+      pmPop: landItem?.[`rnSt${idx}Pm`] ?? landItem?.[`rnSt${idx}`] ?? 0,
+    });
+  }
+}
+    
     return { ok: true, shortTerm, midTerm, midWarning: (!taItem || !landItem) ? `중기예보 미수신 (${midErr || "응답없음"})` : null, wrnError };
   } catch (e) {
     return { ok: false, reason: "통신오류", detail: String(e.message || e) };
