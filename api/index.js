@@ -349,12 +349,11 @@ function wfTextToIcon(t) {
   const hasSnow = s.includes("눈");
   const hasRain = s.includes("비") || s.includes("소나기");
   const hasClear = s.includes("맑");
-  const hasPartly = s.includes("구름많") || s.includes("구름조금");
   if (hasSnow && hasRain) return "rain_snow";
   if (hasSnow) return "snow";
   if (hasRain) return hasClear ? "rain_sun" : "rain";
-  if (hasPartly && !s.includes("흐림")) return "partly";
-  if (hasClear && !s.includes("흐림") && !hasPartly) return "sun";
+  if (hasClear && !s.includes("구름") && !s.includes("흐림")) return "sun";
+  // 날씨누리 중기예보에서는 '구름많음'과 '흐림' 모두 회색 구름 아이콘으로 표기
   return "cloud";
 }
 
@@ -549,26 +548,41 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     });
 
     const midTerm = [];
-    for (let off = 0; off < 10; off++) {
+    for (let off = 0; off < 11; off++) {
       const dt = addDaysUtc(targetDate, off), dow = DAYS_KO[dt.getUTCDay()], dayNum = dt.getUTCDate();
       const subLabel = off === 0 ? "오늘" : off === 1 ? "내일" : off === 2 ? "모레" : `(${dow})`;
       const dateTitle = off <= 2 ? `${dayNum}일(${dow})` : `${dayNum}일`;
-      const b = byDate[fmtYmd(dt)], hasShort = b && (b.tmn !== null || b.tmps.length >= 4);
-      if (hasShort && off <= 2) {
+      const b = byDate[fmtYmd(dt)];
+      const hasShortAm = b && (b.amSky.length > 0 || b.amPty.length > 0 || b.amPop.length > 0);
+      const hasShortPm = b && (b.pmSky.length > 0 || b.pmPty.length > 0 || b.pmPop.length > 0);
+      const hasShortAny = b && (b.tmn !== null || b.tmps.length >= 2 || hasShortAm || hasShortPm);
+
+      if (hasShortAny && off <= 3 && (hasShortAm || hasShortPm)) {
+        const amIcon = hasShortAm
+          ? skyPtyToIcon(pickDominantSky(b.amSky, b.pmSky), Math.max(0, ...b.amPty))
+          : (off === 0 ? "none" : wfTextToIcon(landItem?.[`wf${off}Am`] || landItem?.[`wf${off}`] || "구름많음"));
+        const pmIcon = hasShortPm
+          ? skyPtyToIcon(pickDominantSky(b.pmSky, b.amSky), Math.max(0, ...b.pmPty))
+          : wfTextToIcon(landItem?.[`wf${off}Pm`] || landItem?.[`wf${off}`] || "구름많음");
+
+        const idx = Math.min(10, Math.max(3, off));
+        const fallbackMin = taItem?.[`taMin${idx}`] ?? "";
+        const fallbackMax = taItem?.[`taMax${idx}`] ?? "";
         midTerm.push({
           dateTitle, subLabel, dow,
-          amIcon: skyPtyToIcon(pickDominantSky(b.amSky, b.pmSky), Math.max(0, ...b.amPty)),
-          pmIcon: skyPtyToIcon(pickDominantSky(b.pmSky, b.amSky), Math.max(0, ...b.pmPty)),
-          min: b.tmn ?? Math.round(Math.min(...b.tmps)), max: b.tmx ?? Math.round(Math.max(...b.tmps)),
-          amPop: b.amPop.length ? Math.max(...b.amPop) : 0, pmPop: b.pmPop.length ? Math.max(...b.pmPop) : 0,
+          amIcon,
+          pmIcon,
+          min: b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : fallbackMin),
+          max: b.tmx ?? (b.tmps?.length ? Math.round(Math.max(...b.tmps)) : fallbackMax),
+          amPop: hasShortAm ? (b.amPop.length ? Math.max(...b.amPop) : 0) : (off === 0 ? "-" : (landItem?.[`rnSt${idx}Am`] ?? 0)),
+          pmPop: hasShortPm ? (b.pmPop.length ? Math.max(...b.pmPop) : 0) : (landItem?.[`rnSt${idx}Pm`] ?? 0),
         });
       } else {
-        const diff = off;
-        const idx = Math.min(10, Math.max(3, diff));
+        const idx = Math.min(10, Math.max(3, off));
         const wfAm = landItem?.[`wf${idx}Am`] || landItem?.[`wf${idx}`] || "구름많음";
         const wfPm = landItem?.[`wf${idx}Pm`] || landItem?.[`wf${idx}`] || wfAm;
-        const shortMin = hasShort && b.tmps?.length ? Math.round(Math.min(...b.tmps)) : "";
-        const shortMax = hasShort && b.tmps?.length ? Math.round(Math.max(...b.tmps)) : "";
+        const shortMin = hasShortAny && b.tmps?.length ? Math.round(Math.min(...b.tmps)) : "";
+        const shortMax = hasShortAny && b.tmps?.length ? Math.round(Math.max(...b.tmps)) : "";
         const rawMin = taItem?.[`taMin${idx}`];
         const rawMax = taItem?.[`taMax${idx}`];
         const midMin = (rawMin !== undefined && rawMin !== null && rawMin !== "") ? Math.round(Number(rawMin)) : "";
@@ -577,8 +591,8 @@ async function fetchKmaAll(rawKey, now, targetDate) {
           dateTitle, subLabel, dow,
           amIcon: wfTextToIcon(wfAm),
           pmIcon: wfTextToIcon(wfPm),
-          min: midMin !== "" ? midMin : (b.tmn ?? shortMin ?? taItem?.[`taMin${idx + 1}`] ?? taItem?.[`taMin${idx - 1}`] ?? ""),
-          max: midMax !== "" ? midMax : (b.tmx ?? shortMax ?? taItem?.[`taMax${idx + 1}`] ?? taItem?.[`taMax${idx - 1}`] ?? ""),
+          min: midMin !== "" ? midMin : (b?.tmn ?? shortMin ?? taItem?.[`taMin${idx + 1}`] ?? taItem?.[`taMin${idx - 1}`] ?? ""),
+          max: midMax !== "" ? midMax : (b?.tmx ?? shortMax ?? taItem?.[`taMax${idx + 1}`] ?? taItem?.[`taMax${idx - 1}`] ?? ""),
           amPop: landItem?.[`rnSt${idx}Am`] ?? landItem?.[`rnSt${idx}`] ?? 0,
           pmPop: landItem?.[`rnSt${idx}Pm`] ?? landItem?.[`rnSt${idx}`] ?? 0,
         });
@@ -719,7 +733,7 @@ async function fetchHrfcoJamsugyoWl(rawKey, now, targetDate, isHist) {
 }
 
 const buildDefaultShortTerm = (d) => ["오늘", "내일", "모레"].map((l, i) => ({ label: `${l} (${DAYS_KO[addDaysUtc(d, i).getUTCDay()]})`, min: "", max: "", wind: "-", warning: "없음" }));
-const buildDefaultMidTerm = (d) => Array.from({ length: 10 }, (_, i) => { const dt = addDaysUtc(d, i), dow = DAYS_KO[dt.getUTCDay()]; return { dateTitle: i <= 2 ? `${dt.getUTCDate()}일(${dow})` : `${dt.getUTCDate()}일`, subLabel: i === 0 ? "오늘" : i === 1 ? "내일" : i === 2 ? "모레" : `(${dow})`, dow, amIcon: "sun", pmIcon: "sun", min: "", max: "", amPop: 0, pmPop: 0 }; });
+const buildDefaultMidTerm = (d) => Array.from({ length: 11 }, (_, i) => { const dt = addDaysUtc(d, i), dow = DAYS_KO[dt.getUTCDay()]; return { dateTitle: i <= 2 ? `${dt.getUTCDate()}일(${dow})` : `${dt.getUTCDate()}일`, subLabel: i === 0 ? "오늘" : i === 1 ? "내일" : i === 2 ? "모레" : `(${dow})`, dow, amIcon: "sun", pmIcon: "sun", min: "", max: "", amPop: 0, pmPop: 0 }; });
 const buildDefaultTides = (d) => Array.from({ length: 7 }, (_, i) => { const dt = addDaysUtc(d, i), ln = getLunarInfo(dt), sn = calcSunTimesKst(dt); return { date: `${fmtMd(dt)} (${DAYS_KO[dt.getUTCDay()]})`, lunar: ln.lunarStr, lunarDay: ln.lunarDay, multae: ln.multae, sunrise: sn.sunrise, sunset: sn.sunset, events: Array.from({ length: 4 }, () => ({ time: "--:--", level: "--cm", type: "N" })) }; });
 
 /* ============================================================================
@@ -1181,6 +1195,16 @@ function drawSnowflake(ctx, cx, cy, r) {
   for (var i = 0; i < 3; i++) { var a = (i * Math.PI) / 3; ctx.beginPath(); ctx.moveTo(cx - Math.cos(a) * r, cy - Math.sin(a) * r); ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); ctx.stroke(); }
 }
 function drawWeatherIcon(ctx, type, cx, cy, size) {
+  if (type === "none") {
+    ctx.save();
+    ctx.font = "bold 16px 'Malgun Gothic', sans-serif";
+    ctx.fillStyle = "#64748b";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("-", cx, cy);
+    ctx.restore();
+    return;
+  }
   ctx.save(); var s = size * 0.52;
   if (type === "sun") drawSunCore(ctx, cx, cy, s * 0.68);
   else if (type === "partly") { drawSunCore(ctx, cx - s * 0.28, cy - s * 0.26, s * 0.48); drawCloudShape(ctx, cx + s * 0.16, cy + s * 0.24, s * 0.78, "#e5e7eb", "#9ca3af"); ctx.strokeStyle = "rgba(107,114,128,0.45)"; ctx.lineWidth = 0.8; ctx.stroke(); }
@@ -1282,7 +1306,7 @@ function renderCanvas() {
   y += 50;
 
   y += 14;
-  var midH = 216, mLblCol = 104, lblW = 58, midX = mx + mLblCol, midW = cw - mLblCol, colW = (midW - lblW) / 10;
+  var midH = 216, mLblCol = 104, lblW = 58, midX = mx + mLblCol, midW = cw - mLblCol, colW = (midW - lblW) / 11;
   var mRows = [48, 30, 54, 44, 40];
   ctx.fillStyle = "#ffffff"; ctx.fillRect(mx, y, cw, midH);
   drawTextCenter(ctx, "중기", mx, y + 66, mLblCol, 38, "bold 25px 'Malgun Gothic', sans-serif", "#111");
@@ -1301,29 +1325,33 @@ function renderCanvas() {
   ctx.stroke();
 
   var mt = (apiData && apiData.midTerm) || [];
-  for (var d = 0; d < 10; d++) {
+  for (var d = 0; d < 11; d++) {
     var it = mt[d] || { dateTitle:"-", subLabel:"", dow:"", amIcon:"sun", pmIcon:"sun", min:"", max:"", amPop:0, pmPop:0 };
     var cx = midX + lblW + d * colW, dayCol = it.dow === "일" ? "#dc2626" : it.dow === "토" ? "#2563eb" : "#111827";
     if (d === 0) {
       ctx.fillStyle = "#e5e9f2"; ctx.fillRect(cx + 2, y + 4, colW - 4, mRows[0] - 6);
       ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1; ctx.strokeRect(cx + 2, y + 4, colW - 4, mRows[0] - 6);
     } else { ctx.fillStyle = "#f8fafc"; ctx.fillRect(cx + 1, y + 1, colW - 2, mRows[0] - 2); }
-    drawTextCenter(ctx, it.dateTitle, cx, y + 6, colW, 20, "bold 14px 'Malgun Gothic', sans-serif", dayCol);
-    drawTextCenter(ctx, it.subLabel, cx, y + 26, colW, 17, "bold 12px 'Malgun Gothic', sans-serif", d === 0 ? "#dc2626" : "#64748b");
+    drawTextCenter(ctx, it.dateTitle, cx, y + 6, colW, 20, "bold 13px 'Malgun Gothic', sans-serif", dayCol);
+    drawTextCenter(ctx, it.subLabel, cx, y + 26, colW, 17, "bold 11.5px 'Malgun Gothic', sans-serif", d === 0 ? "#dc2626" : "#64748b");
 
     var y1 = y + mRows[0], y2 = y1 + mRows[1], y3 = y2 + mRows[2], y4 = y3 + mRows[3];
-    drawTextCenter(ctx, "오전", cx, y1, colW / 2, mRows[1], "bold 12px 'Malgun Gothic', sans-serif", "#475569");
-    drawTextCenter(ctx, "오후", cx + colW / 2, y1, colW / 2, mRows[1], "bold 12px 'Malgun Gothic', sans-serif", "#475569");
-    drawWeatherIcon(ctx, it.amIcon, cx + colW * 0.25, y2 + mRows[2] * 0.5, 29);
-    drawWeatherIcon(ctx, it.pmIcon, cx + colW * 0.75, y2 + mRows[2] * 0.5, 29);
+    drawTextCenter(ctx, "오전", cx, y1, colW / 2, mRows[1], "bold 11.5px 'Malgun Gothic', sans-serif", "#475569");
+    drawTextCenter(ctx, "오후", cx + colW / 2, y1, colW / 2, mRows[1], "bold 11.5px 'Malgun Gothic', sans-serif", "#475569");
+    drawWeatherIcon(ctx, it.amIcon, cx + colW * 0.25, y2 + mRows[2] * 0.5, 27);
+    drawWeatherIcon(ctx, it.pmIcon, cx + colW * 0.75, y2 + mRows[2] * 0.5, 27);
+
     var fallbackMin = (mt[d - 1] && mt[d - 1].min !== "" ? mt[d - 1].min : "") || (mt[d + 1] && mt[d + 1].min !== "" ? mt[d + 1].min : "");
     var fallbackMax = (mt[d - 1] && mt[d - 1].max !== "" ? mt[d - 1].max : "") || (mt[d + 1] && mt[d + 1].max !== "" ? mt[d + 1].max : "");
     var showMin = it.min !== "" ? it.min : fallbackMin;
     var showMax = it.max !== "" ? it.max : fallbackMax;
-    drawTextCenter(ctx, showMin !== "" ? showMin + "℃" : "-", cx, y3, colW / 2, mRows[3], "bold 14px 'Malgun Gothic', sans-serif", "#0284c7");
-    drawTextCenter(ctx, showMax !== "" ? showMax + "℃" : "-", cx + colW / 2, y3, colW / 2, mRows[3], "bold 14px 'Malgun Gothic', sans-serif", "#dc2626");
-    drawTextCenter(ctx, it.amPop + "%", cx, y4, colW / 2, mRows[4], "bold 12px 'Malgun Gothic', sans-serif", Number(it.amPop) >= 60 ? "#1d4ed8" : "#334155");
-    drawTextCenter(ctx, it.pmPop + "%", cx + colW / 2, y4, colW / 2, mRows[4], "bold 12px 'Malgun Gothic', sans-serif", Number(it.pmPop) >= 60 ? "#1d4ed8" : "#334155");
+    drawTextCenter(ctx, showMin !== "" ? showMin + "℃" : "-", cx, y3, colW / 2, mRows[3], "bold 13px 'Malgun Gothic', sans-serif", "#0284c7");
+    drawTextCenter(ctx, showMax !== "" ? showMax + "℃" : "-", cx + colW / 2, y3, colW / 2, mRows[3], "bold 13px 'Malgun Gothic', sans-serif", "#dc2626");
+
+    var amPopTxt = it.amPop === "-" ? "-" : it.amPop + "%";
+    var pmPopTxt = it.pmPop === "-" ? "-" : it.pmPop + "%";
+    drawTextCenter(ctx, amPopTxt, cx, y4, colW / 2, mRows[4], "bold 11.5px 'Malgun Gothic', sans-serif", Number(it.amPop) >= 60 ? "#1d4ed8" : "#334155");
+    drawTextCenter(ctx, pmPopTxt, cx + colW / 2, y4, colW / 2, mRows[4], "bold 11.5px 'Malgun Gothic', sans-serif", Number(it.pmPop) >= 60 ? "#1d4ed8" : "#334155");
     if (d > 0) { ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, y + 6); ctx.lineTo(cx, y + midH - 6); ctx.stroke(); ctx.restore(); }
   }
   ctx.strokeStyle = "#222"; ctx.lineWidth = 1.5;
