@@ -553,8 +553,8 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       const subLabel = off === 0 ? "오늘" : off === 1 ? "내일" : off === 2 ? "모레" : `(${dow})`;
       const dateTitle = off <= 2 ? `${dayNum}일(${dow})` : `${dayNum}일`;
       const b = byDate[fmtYmd(dt)];
-      const hasShortAm = b && (b.amSky.length > 0 || b.amPty.length > 0 || b.amPop.length > 0);
-      const hasShortPm = b && (b.pmSky.length > 0 || b.pmPty.length > 0 || b.pmPop.length > 0);
+      const hasShortAm = b && (b.amSky.length > 0 || b.amPty.length > 0 || (off > 0 && b.amPop.length > 0));
+      const hasShortPm = b && (b.pmSky.length > 0 || b.pmPty.length > 0 || (off > 0 && b.pmPop.length > 0));
       const hasShortAny = b && (b.tmn !== null || b.tmps.length >= 2 || hasShortAm || hasShortPm);
 
       if (hasShortAny && off <= 3 && (hasShortAm || hasShortPm)) {
