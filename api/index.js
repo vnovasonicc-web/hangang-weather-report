@@ -331,16 +331,43 @@ function parseSeoulWarnings(t6) {
 
 const degToDirKo = (deg) => ["북풍", "북동풍", "동풍", "남동풍", "남풍", "남서풍", "서풍", "북서풍"][Math.round(((Number(deg) % 360) / 45)) % 8] || "서풍";
 
-function skyPtyToIcon(sky, pty) {
-  const p = Number(pty || 0);
-  const s = Number(sky || 1);
-  if (p === 2) return "rain_snow";
-  if (p === 3) return "snow";
-  if (p === 1 || p === 4) {
-    return (s === 1 || s === 2) ? "rain_sun" : "rain";
+/**
+ * 기상청 단기예보(VilageFcst) 최신 발표시각 계산 (02, 05, 08, 11, 14, 17, 20, 23시 + 15분 버퍼)
+ */
+function getLatestVilageBase(refDate) {
+  const adj = addMinutesUtc(refDate, -15);
+  const h = adj.getUTCHours();
+  const slots = [2, 5, 8, 11, 14, 17, 20, 23];
+  let picked = -1;
+  for (const s of slots) {
+    if (h >= s) picked = s;
   }
-  if (s === 1) return "sun";
-  if (s === 3 || s === 2) return "partly";
+  if (picked < 0) {
+    return { d: addDaysUtc(adj, -1), t: "2300" };
+  }
+  return { d: adj, t: String(picked).padStart(2, "0") + "00" };
+}
+
+/**
+ * 날씨누리 일별 예보 기준 단기 아이콘 매핑
+ * - 강수(PTY)가 비/소나기이고 맑음/구름많음(SKY=1,3)이 섞여 있으면 'rain_sun' (우산+해), 흐림(SKY=4)이면 'rain' (우산)
+ * - 비 없을 때 맑음(SKY=1)은 'sun', 구름많음/흐림(SKY=3,4)은 날씨누리 일별 표 기준 'cloud' (회색 구름)
+ */
+function skyPtyToIcon(skyArr, ptyArr) {
+  const ptys = Array.isArray(ptyArr) ? ptyArr : [Number(ptyArr || 0)];
+  const skys = Array.isArray(skyArr) ? skyArr : [Number(skyArr || 1)];
+  const hasRainSnow = ptys.some((p) => p === 2);
+  const hasSnow = ptys.some((p) => p === 3);
+  const hasRain = ptys.some((p) => p === 1 || p === 4);
+  if (hasRainSnow || (hasRain && hasSnow)) return "rain_snow";
+  if (hasSnow) return "snow";
+  if (hasRain) {
+    const hasSunOrPartly = skys.some((s) => s === 1 || s === 3);
+    const allOvercast = skys.length > 0 && skys.every((s) => s === 4);
+    return (hasSunOrPartly && !allOvercast) ? "rain_sun" : "rain";
+  }
+  const domSky = pickDominantSky(skys, [1]);
+  if (domSky === 1) return "sun";
   return "cloud";
 }
 
@@ -354,6 +381,24 @@ function wfTextToIcon(t) {
   if (hasRain) return hasClear ? "rain_sun" : "rain";
   if (hasClear && !s.includes("구름") && !s.includes("흐림")) return "sun";
   return "cloud";
+}
+
+/**
+ * 날씨누리 중기예보(5~10일차) 강수확률 텍스트 변환 (거의없음 / 조금 / 보통 / 높음)
+ */
+function popToMidLabel(popVal) {
+  const n = Number(popVal);
+  if (isNaN(n)) return String(popVal || "조금");
+  if (n <= 10) return "거의없음";
+  if (n <= 40) return "조금";
+  if (n <= 70) return "보통";
+  return "높음";
+}
+
+function diffUtcDays(dtA, dtB) {
+  const a = Date.UTC(dtA.getUTCFullYear(), dtA.getUTCMonth(), dtA.getUTCDate());
+  const b = Date.UTC(dtB.getUTCFullYear(), dtB.getUTCMonth(), dtB.getUTCDate());
+  return Math.round((a - b) / 86400000);
 }
 
 /* ============================================================================
@@ -472,26 +517,40 @@ async function fetchKmaAll(rawKey, now, targetDate) {
   const key = safeEncodeKey(rawKey);
   try {
     const refNow = targetDate.getTime() < now.getTime() ? targetDate : now;
-    const h = refNow.getUTCHours(), m = refNow.getUTCMinutes();
-    const vDate = (h < 2 || (h === 2 && m < 15)) ? addDaysUtc(refNow, -1) : refNow;
-    const vTime = (h < 2 || (h === 2 && m < 15)) ? "2300" : "0200";
-    const mkV = (d, t) => `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${key}&numOfRows=1500&pageNo=1&dataType=JSON&base_date=${fmtYmd(d)}&base_time=${t}&nx=60&ny=127`;
+    const h = refNow.getUTCHours();
+
+    // 1) 최신 단기예보 발표시각(02,05,08,11,14,17,20,23시) + 당일 05시(또는 02시) 백업 동시 조회
+    const latestV = getLatestVilageBase(refNow);
+    const needBackup = latestV.t !== "0200" && latestV.t !== "0500";
+    const backupV = h >= 5 ? { d: refNow, t: "0500" } : { d: refNow, t: "0200" };
+
+    const mkV = (d, t, rows = 2000) => `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${key}&numOfRows=${rows}&pageNo=1&dataType=JSON&base_date=${fmtYmd(d)}&base_time=${t}&nx=60&ny=127`;
     const tmC = h >= 18 ? [{ d: refNow, fc: `${fmtYmd(refNow)}1800` }, { d: refNow, fc: `${fmtYmd(refNow)}0600` }]
       : h >= 6 ? [{ d: refNow, fc: `${fmtYmd(refNow)}0600` }, { d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}1800` }]
       : [{ d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}1800` }, { d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}0600` }];
 
-    let [vW, mid1, wrnW] = await Promise.all([
-      fetchJsonSafe(mkV(vDate, vTime)),
+    let [vW, vBackW, mid1, wrnW] = await Promise.all([
+      fetchJsonSafe(mkV(latestV.d, latestV.t, 2000)),
+      needBackup ? fetchJsonSafe(mkV(backupV.d, backupV.t, 600)) : Promise.resolve({ ok: false, json: null }),
       fetchMidPair(key, tmC[0].fc),
       fetchJsonSafe(`https://apis.data.go.kr/1360000/WthrWrnInfoService/getPwnStatus?serviceKey=${key}&numOfRows=10&pageNo=1&dataType=JSON`),
     ]);
+
     let vItems = extractItems(vW.json);
+    if (!vItems.length) {
+      // 최신 발표가 아직 서버에 반영 전이면 3시간 전 발표로 폴백
+      const prevV = getLatestVilageBase(addMinutesUtc(refNow, -180));
+      vW = await fetchJsonSafe(mkV(prevV.d, prevV.t, 2000));
+      vItems = extractItems(vW.json);
+    }
     if (!vItems.length && refNow !== now) {
-      const nh = now.getUTCHours(), nm = now.getUTCMinutes();
-      vW = await fetchJsonSafe(mkV((nh < 2 || (nh === 2 && nm < 15)) ? addDaysUtc(now, -1) : now, (nh < 2 || (nh === 2 && nm < 15)) ? "2300" : "0200"));
+      const nowV = getLatestVilageBase(now);
+      vW = await fetchJsonSafe(mkV(nowV.d, nowV.t, 2000));
       vItems = extractItems(vW.json);
     }
     if (!vItems.length) return { ok: false, reason: "호출오류", detail: vW.rawError || vW.json?.response?.header?.resultMsg || "단기예보 응답 없음" };
+
+    const vBackItems = extractItems(vBackW?.json);
 
     let taItem = mid1.taItem, landItem = mid1.landItem, usedTm = tmC[0].d, midErr = mid1.err;
     if (!taItem || !landItem) {
@@ -517,10 +576,15 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     const targetHm = targetDate.getUTCHours() * 100 + targetDate.getUTCMinutes();
 
     const byDate = {};
+    const ensureDay = (d) => {
+      if (!byDate[d]) byDate[d] = { tmn: null, tmx: null, tmps: [], vecs: [], wsds: [], amSky: [], amPty: [], amPop: [], pmSky: [], pmPty: [], pmPop: [] };
+      return byDate[d];
+    };
+
+    // 최신 발표분 파싱
     for (const it of vItems) {
       const d = it.fcstDate;
-      if (!byDate[d]) byDate[d] = { tmn: null, tmx: null, tmps: [], vecs: [], wsds: [], amSky: [], amPty: [], amPop: [], pmSky: [], pmPty: [], pmPop: [] };
-      const b = byDate[d], t = Number(it.fcstTime), val = it.fcstValue;
+      const b = ensureDay(d), t = Number(it.fcstTime), val = it.fcstValue;
       const isPastToday = (d === targetYmd && t < targetHm);
 
       if (it.category === "TMN") b.tmn = Math.round(Number(val));
@@ -530,16 +594,33 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       if (it.category === "WSD" && t >= 900 && t <= 1800) b.wsds.push(Number(val));
 
       if (!isPastToday) {
-        if (t >= 600 && t < 1200) {
+        if (t >= 0 && t < 1200) {
           if (it.category === "SKY") b.amSky.push(Number(val));
           if (it.category === "PTY") b.amPty.push(Number(val));
           if (it.category === "POP") b.amPop.push(Number(val));
-        } else if (t >= 1200 && t <= 2100) {
+        } else if (t >= 1200 && t <= 2300) {
           if (it.category === "SKY") b.pmSky.push(Number(val));
           if (it.category === "PTY") b.pmPty.push(Number(val));
           if (it.category === "POP") b.pmPop.push(Number(val));
         }
       }
+    }
+
+    // 최신 발표분에 없는 '오늘'의 최저/최고기온 및 낮 풍향/풍속만 05시 백업에서 보완
+    if (vBackItems.length) {
+      const tb = ensureDay(targetYmd);
+      const backTmps = [];
+      for (const it of vBackItems) {
+        if (it.fcstDate !== targetYmd) continue;
+        const t = Number(it.fcstTime), val = it.fcstValue;
+        if (it.category === "TMN" && tb.tmn === null) tb.tmn = Math.round(Number(val));
+        if (it.category === "TMX" && tb.tmx === null) tb.tmx = Math.round(Number(val));
+        if (it.category === "TMP") backTmps.push(Number(val));
+        if (it.category === "VEC" && t >= 900 && t <= 1800 && tb.vecs.length < 3) tb.vecs.push(Number(val));
+        if (it.category === "WSD" && t >= 900 && t <= 1800 && tb.wsds.length < 3) tb.wsds.push(Number(val));
+      }
+      if (tb.tmn === null && backTmps.length) tb.tmn = Math.round(Math.min(...backTmps));
+      if (tb.tmx === null && backTmps.length) tb.tmx = Math.round(Math.max(...backTmps));
     }
 
     let warningText = "없음", wrnError = null;
@@ -569,46 +650,49 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       const b = byDate[fmtYmd(dt)];
       const hasShortAm = b && (b.amSky.length > 0 || b.amPty.length > 0 || (off > 0 && b.amPop.length > 0));
       const hasShortPm = b && (b.pmSky.length > 0 || b.pmPty.length > 0 || (off > 0 && b.pmPop.length > 0));
-      const hasShortAny = b && (b.tmn !== null || b.tmps.length >= 2 || hasShortAm || hasShortPm);
+      const hasShortAny = b && (b.tmn !== null || b.tmx !== null || b.tmps.length >= 2 || hasShortAm || hasShortPm);
 
-      if (hasShortAny && off <= 3 && (hasShortAm || hasShortPm)) {
+      const midIdx = Math.min(10, Math.max(3, diffUtcDays(dt, usedTm)));
+
+      // 단기예보 데이터가 존재하는 날짜(최대 4일차까지: 오늘~그글피)는 단기예보 우선 사용
+      if (hasShortAny && off <= 4 && (hasShortAm || hasShortPm)) {
         const amIcon = hasShortAm
-          ? skyPtyToIcon(pickDominantSky(b.amSky, b.pmSky), Math.max(0, ...b.amPty))
-          : (off === 0 ? "none" : wfTextToIcon(landItem?.[`wf${off}Am`] || landItem?.[`wf${off}`] || "구름많음"));
+          ? skyPtyToIcon(b.amSky, b.amPty)
+          : (off === 0 ? "none" : wfTextToIcon(landItem?.[`wf${midIdx}Am`] || landItem?.[`wf${midIdx}`] || "구름많음"));
         const pmIcon = hasShortPm
-          ? skyPtyToIcon(pickDominantSky(b.pmSky, b.amSky), Math.max(0, ...b.pmPty))
-          : wfTextToIcon(landItem?.[`wf${off}Pm`] || landItem?.[`wf${off}`] || "구름많음");
+          ? skyPtyToIcon(b.pmSky, b.pmPty)
+          : wfTextToIcon(landItem?.[`wf${midIdx}Pm`] || landItem?.[`wf${midIdx}`] || "구름많음");
 
-        const idx = Math.min(10, Math.max(3, off));
-        const fallbackMin = taItem?.[`taMin${idx}`] ?? "";
-        const fallbackMax = taItem?.[`taMax${idx}`] ?? "";
+        const fallbackMin = taItem?.[`taMin${midIdx}`] ?? "";
+        const fallbackMax = taItem?.[`taMax${midIdx}`] ?? "";
         midTerm.push({
           dateTitle, subLabel, dow,
           amIcon,
           pmIcon,
           min: b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : fallbackMin),
           max: b.tmx ?? (b.tmps?.length ? Math.round(Math.max(...b.tmps)) : fallbackMax),
-          amPop: hasShortAm ? (b.amPop.length ? Math.max(...b.amPop) : 0) : (off === 0 ? "-" : (landItem?.[`rnSt${idx}Am`] ?? 0)),
-          pmPop: hasShortPm ? (b.pmPop.length ? Math.max(...b.pmPop) : 0) : (landItem?.[`rnSt${idx}Pm`] ?? 0),
+          amPop: hasShortAm ? (b.amPop.length ? Math.max(...b.amPop) : 0) : (off === 0 ? "-" : (landItem?.[`rnSt${midIdx}Am`] ?? 0)),
+          pmPop: hasShortPm ? (b.pmPop.length ? Math.max(...b.pmPop) : 0) : (landItem?.[`rnSt${midIdx}Pm`] ?? 0),
         });
       } else {
-        const idx = Math.min(10, Math.max(3, off));
-        const wfAm = landItem?.[`wf${idx}Am`] || landItem?.[`wf${idx}`] || "구름많음";
-        const wfPm = landItem?.[`wf${idx}Pm`] || landItem?.[`wf${idx}`] || wfAm;
+        const wfAm = landItem?.[`wf${midIdx}Am`] || landItem?.[`wf${midIdx}`] || "구름많음";
+        const wfPm = landItem?.[`wf${midIdx}Pm`] || landItem?.[`wf${midIdx}`] || wfAm;
         const shortMin = hasShortAny && b.tmps?.length ? Math.round(Math.min(...b.tmps)) : "";
         const shortMax = hasShortAny && b.tmps?.length ? Math.round(Math.max(...b.tmps)) : "";
-        const rawMin = taItem?.[`taMin${idx}`];
-        const rawMax = taItem?.[`taMax${idx}`];
+        const rawMin = taItem?.[`taMin${midIdx}`];
+        const rawMax = taItem?.[`taMax${midIdx}`];
         const midMin = (rawMin !== undefined && rawMin !== null && rawMin !== "") ? Math.round(Number(rawMin)) : "";
         const midMax = (rawMax !== undefined && rawMax !== null && rawMax !== "") ? Math.round(Number(rawMax)) : "";
+        const rawAmPop = landItem?.[`rnSt${midIdx}Am`] ?? landItem?.[`rnSt${midIdx}`] ?? 0;
+        const rawPmPop = landItem?.[`rnSt${midIdx}Pm`] ?? landItem?.[`rnSt${midIdx}`] ?? 0;
         midTerm.push({
           dateTitle, subLabel, dow,
           amIcon: wfTextToIcon(wfAm),
           pmIcon: wfTextToIcon(wfPm),
-          min: midMin !== "" ? midMin : (b?.tmn ?? shortMin ?? taItem?.[`taMin${idx + 1}`] ?? taItem?.[`taMin${idx - 1}`] ?? ""),
-          max: midMax !== "" ? midMax : (b?.tmx ?? shortMax ?? taItem?.[`taMax${idx + 1}`] ?? taItem?.[`taMax${idx - 1}`] ?? ""),
-          amPop: landItem?.[`rnSt${idx}Am`] ?? landItem?.[`rnSt${idx}`] ?? 0,
-          pmPop: landItem?.[`rnSt${idx}Pm`] ?? landItem?.[`rnSt${idx}`] ?? 0,
+          min: midMin !== "" ? midMin : (b?.tmn ?? shortMin ?? taItem?.[`taMin${midIdx + 1}`] ?? taItem?.[`taMin${midIdx - 1}`] ?? ""),
+          max: midMax !== "" ? midMax : (b?.tmx ?? shortMax ?? taItem?.[`taMax${midIdx + 1}`] ?? taItem?.[`taMax${midIdx - 1}`] ?? ""),
+          amPop: popToMidLabel(rawAmPop),
+          pmPop: popToMidLabel(rawPmPop),
         });
       }
     }
@@ -810,7 +894,7 @@ async function doLogin(e) {
 </html>`;
 
 /* ============================================================================
-3. 모바일 원스톱 웹앱 HTML (날씨누리 일별 예보 수동 보정 지원)
+3. 모바일 원스톱 웹앱 HTML (최신 기상청 자동 일치 + 접이식 수동 보정)
 ============================================================================ */
 const HTML_APP = `<!DOCTYPE html>
 <html lang="ko">
@@ -867,9 +951,9 @@ const HTML_APP = `<!DOCTYPE html>
   .shift-btns button { border:1px solid #cbd5e1; background:#fff; color:#1e293b; border-radius:7px; padding:7px 2px; font-size:12px; font-weight:800; cursor:pointer; }
   .shift-btns button:active { background:#dbeafe; border-color:#1e64c8; color:#1e40af; }
   .base-hint { margin-top:6px; font-size:11px; color:#475569; }
-  .override-box { margin-top:10px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:10px; }
-  .override-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
-  .override-head span { font-size:12px; font-weight:800; color:#0b2d52; }
+  details.override-box { margin-top:10px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:8px 10px; }
+  details.override-box summary { font-size:12px; font-weight:800; color:#0b2d52; cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center; }
+  details.override-box[open] summary { margin-bottom:10px; }
   .override-reset { border:1px solid #94a3b8; background:#fff; color:#334155; border-radius:6px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer; }
   .jamsu-helper { margin-top:6px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:7px 9px; font-size:11px; color:#334155; display:none; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; }
   .jamsu-helper button { border:1px solid #1e64c8; background:#eff6ff; color:#1e40af; border-radius:6px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer; }
@@ -937,11 +1021,11 @@ const HTML_APP = `<!DOCTYPE html>
       <div class="base-hint" id="baseHint">예) 07:30 작성 시 [정시(:00)] 또는 시간 조절 버튼을 누르면 해당 시각 기준 관측치를 불러옵니다.</div>
     </div>
 
-    <div class="override-box">
-      <div class="override-head">
-        <span>날씨누리 일별 예보 수동 맞춤(오늘/내일/모레 기온 및 0~10일차 오전·오후)</span>
-        <button type="button" class="override-reset" onclick="clearManualOverrides()">API 자동값으로 초기화</button>
-      </div>
+    <details class="override-box">
+      <summary>
+        <span>🛠️ 날씨누리 일별 예보 미세 수동 보정 (필요 시 클릭해 열기)</span>
+        <button type="button" class="override-reset" onclick="event.preventDefault(); clearManualOverrides();">자동값 초기화</button>
+      </summary>
       <div class="row3" style="margin-bottom:8px;">
         <div><label class="fld">오늘 최저 / 최고 (℃)</label><div class="row2"><input type="text" id="stMin0" placeholder="최저" oninput="onShortOverride()"><input type="text" id="stMax0" placeholder="최고" oninput="onShortOverride()"></div></div>
         <div><label class="fld">내일 최저 / 최고 (℃)</label><div class="row2"><input type="text" id="stMin1" placeholder="최저" oninput="onShortOverride()"><input type="text" id="stMax1" placeholder="최고" oninput="onShortOverride()"></div></div>
@@ -957,7 +1041,7 @@ const HTML_APP = `<!DOCTYPE html>
         <div><label class="fld">오전 강수확률 (예: 0%, 30%, 보통, 조금, -)</label><input type="text" id="midAmPop" placeholder="예: 0% 또는 보통" oninput="saveDayOverrideFromForm()"></div>
         <div><label class="fld">오후 강수확률 (예: 30%, 60%, 보통, 조금, -)</label><input type="text" id="midPmPop" placeholder="예: 30% 또는 보통" oninput="saveDayOverrideFromForm()"></div>
       </div>
-    </div>
+    </details>
 
     <div class="row2" style="margin-top:8px; margin-bottom:8px;">
       <div><label class="fld">팔당댐 방류량 (㎡/s)</label><input type="text" id="inPaldang" placeholder="자동 연동" oninput="renderCanvas()"></div>
@@ -1059,8 +1143,8 @@ function loadDayOverrideToForm() {
   document.getElementById("midPmIcon").value = ov.pmIcon || mt.pmIcon || "sun";
   document.getElementById("midMin").value = ov.min !== undefined ? ov.min : (mt.min ?? "");
   document.getElementById("midMax").value = ov.max !== undefined ? ov.max : (mt.max ?? "");
-  document.getElementById("midAmPop").value = ov.amPop !== undefined ? ov.amPop : (mt.amPop ?? 0);
-  document.getElementById("midPmPop").value = ov.pmPop !== undefined ? ov.pmPop : (mt.pmPop ?? 0);
+  document.getElementById("midAmPop").value = ov.amPop !== undefined ? ov.amPop : formatPopText(mt.amPop);
+  document.getElementById("midPmPop").value = ov.pmPop !== undefined ? ov.pmPop : formatPopText(mt.pmPop);
 }
 
 function saveDayOverrideFromForm() {
@@ -1088,7 +1172,7 @@ function formatPopText(raw) {
   if (raw === undefined || raw === null || raw === "") return "0%";
   var s = String(raw).trim();
   if (s === "-") return "-";
-  if (/^\d+(\.\d+)?$/.test(s)) return s + "%";
+  if (/^\\d+(\\.\\d+)?$/.test(s)) return s + "%";
   return s;
 }
 
@@ -1096,7 +1180,7 @@ function isHighPop(raw) {
   var s = String(raw || "").trim();
   var n = parseFloat(s.replace("%", ""));
   if (!isNaN(n) && n >= 60) return true;
-  return s.indexOf("보통") >= 0 || s.indexOf("비") >= 0;
+  return s.indexOf("보통") >= 0 || s.indexOf("높음") >= 0 || s.indexOf("비") >= 0;
 }
 
 function loadOfficialLogo() {
@@ -1504,8 +1588,10 @@ function renderCanvas() {
 
     var amPopTxt = formatPopText(it.amPop);
     var pmPopTxt = formatPopText(it.pmPop);
-    drawTextCenter(ctx, amPopTxt, cx, y4, colW / 2, mRows[4], "bold 11px 'Malgun Gothic', sans-serif", isHighPop(it.amPop) ? "#1d4ed8" : "#334155");
-    drawTextCenter(ctx, pmPopTxt, cx + colW / 2, y4, colW / 2, mRows[4], "bold 11px 'Malgun Gothic', sans-serif", isHighPop(it.pmPop) ? "#1d4ed8" : "#334155");
+    var amFont = amPopTxt.length >= 4 ? "bold 9.5px 'Malgun Gothic', sans-serif" : "bold 11px 'Malgun Gothic', sans-serif";
+    var pmFont = pmPopTxt.length >= 4 ? "bold 9.5px 'Malgun Gothic', sans-serif" : "bold 11px 'Malgun Gothic', sans-serif";
+    drawTextCenter(ctx, amPopTxt, cx, y4, colW / 2, mRows[4], amFont, isHighPop(it.amPop) ? "#1d4ed8" : "#334155");
+    drawTextCenter(ctx, pmPopTxt, cx + colW / 2, y4, colW / 2, mRows[4], pmFont, isHighPop(it.pmPop) ? "#1d4ed8" : "#334155");
     if (d > 0) { ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, y + 6); ctx.lineTo(cx, y + midH - 6); ctx.stroke(); ctx.restore(); }
   }
   ctx.strokeStyle = "#222"; ctx.lineWidth = 1.5;
