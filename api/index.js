@@ -601,10 +601,11 @@ async function fetchKmaAll(rawKey, now, targetDate) {
         } else if (t >= 1200 && t <= 2300) {
           if (it.category === "SKY") b.pmSky.push(Number(val));
           if (it.category === "PTY") b.pmPty.push(Number(val));
-          if (it.category === "POP") {
-            if (t === 1200) b.pmPop12.push(Number(val));
-            else b.pmPop.push(Number(val));
-          }
+          // 수정
+if (it.category === "POP") {
+  if (t === 1200) b.pmPop12.push(Number(val));
+  else if (d === targetYmd || t <= 1800) b.pmPop.push(Number(val));
+}
         }
       }
     }
