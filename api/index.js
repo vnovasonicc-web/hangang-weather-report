@@ -514,18 +514,33 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       }
     }
 
+   const targetYmd = fmtYmd(targetDate);
+    const targetHm = targetDate.getUTCHours() * 100 + targetDate.getUTCMinutes();
+
     const byDate = {};
     for (const it of vItems) {
       const d = it.fcstDate;
       if (!byDate[d]) byDate[d] = { tmn: null, tmx: null, tmps: [], vecs: [], wsds: [], amSky: [], amPty: [], amPop: [], pmSky: [], pmPty: [], pmPop: [] };
       const b = byDate[d], t = Number(it.fcstTime), val = it.fcstValue;
+      const isPastToday = (d === targetYmd && t < targetHm);
+
       if (it.category === "TMN") b.tmn = Math.round(Number(val));
       if (it.category === "TMX") b.tmx = Math.round(Number(val));
       if (it.category === "TMP") b.tmps.push(Number(val));
       if (it.category === "VEC" && t >= 900 && t <= 1800) b.vecs.push(Number(val));
       if (it.category === "WSD" && t >= 900 && t <= 1800) b.wsds.push(Number(val));
-      if (t >= 600 && t < 1200) { if (it.category === "SKY") b.amSky.push(Number(val)); if (it.category === "PTY") b.amPty.push(Number(val)); if (it.category === "POP") b.amPop.push(Number(val)); }
-      else if (t >= 1200 && t <= 2100) { if (it.category === "SKY") b.pmSky.push(Number(val)); if (it.category === "PTY") b.pmPty.push(Number(val)); if (it.category === "POP") b.pmPop.push(Number(val)); }
+
+      if (!isPastToday) {
+        if (t >= 600 && t < 1200) {
+          if (it.category === "SKY") b.amSky.push(Number(val));
+          if (it.category === "PTY") b.amPty.push(Number(val));
+          if (it.category === "POP") b.amPop.push(Number(val));
+        } else if (t >= 1200 && t <= 2100) {
+          if (it.category === "SKY") b.pmSky.push(Number(val));
+          if (it.category === "PTY") b.pmPty.push(Number(val));
+          if (it.category === "POP") b.pmPop.push(Number(val));
+        }
+      }
     }
 
     let warningText = "없음", wrnError = null;
