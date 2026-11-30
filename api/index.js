@@ -330,8 +330,43 @@ function parseSeoulWarnings(t6) {
 }
 
 const degToDirKo = (deg) => ["북풍", "북동풍", "동풍", "남동풍", "남풍", "남서풍", "서풍", "북서풍"][Math.round(((Number(deg) % 360) / 45)) % 8] || "서풍";
-const skyPtyToIcon = (sky, pty) => { const p = Number(pty || 0), s = Number(sky || 1); return (p === 1 || p === 4) ? "rain" : p === 2 ? "rain_snow" : p === 3 ? "snow" : s === 1 ? "sun" : s === 3 ? "partly" : "cloud"; };
-const wfTextToIcon = (t) => { const s = String(t || ""); return (s.includes("눈") && s.includes("비")) ? "rain_snow" : s.includes("눈") ? "snow" : (s.includes("비") || s.includes("소나기")) ? "rain" : s.includes("맑") ? "sun" : s.includes("구름많") ? "partly" : "cloud"; };
+
+/**
+ * 날씨누리 기준 아이콘 매핑:
+ * - rain_sun : 맑음/구름조금/구름많음 + 비/소나기 혼합 (우산 + 해)
+ * - rain     : 비 / 소나기 (초록 우산)
+ * - rain_snow: 비/눈 혼합
+ * - snow     : 눈
+ * - sun      : 맑음
+ * - partly   : 구름많음 / 구름조금
+ * - cloud    : 흐림 (회색 구름)
+ */
+function skyPtyToIcon(sky, pty) {
+  const p = Number(pty || 0);
+  const s = Number(sky || 1);
+  if (p === 2) return "rain_snow";
+  if (p === 3) return "snow";
+  if (p === 1 || p === 4) {
+    return (s === 1 || s === 2) ? "rain_sun" : "rain";
+  }
+  if (s === 1) return "sun";
+  if (s === 3 || s === 2) return "partly";
+  return "cloud";
+}
+
+function wfTextToIcon(t) {
+  const s = String(t || "").trim();
+  const hasSnow = s.includes("눈");
+  const hasRain = s.includes("비") || s.includes("소나기");
+  const hasClear = s.includes("맑");
+  const hasPartly = s.includes("구름많") || s.includes("구름조금");
+  if (hasSnow && hasRain) return "rain_snow";
+  if (hasSnow) return "snow";
+  if (hasRain) return hasClear ? "rain_sun" : "rain";
+  if (hasPartly && !s.includes("흐림")) return "partly";
+  if (hasClear && !s.includes("흐림") && !hasPartly) return "sun";
+  return "cloud";
+}
 
 /* ============================================================================
 2-A. 기상청 + 인천조석 API
@@ -476,19 +511,20 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       if (mid2.taItem || mid2.landItem) { taItem = mid2.taItem || taItem; landItem = mid2.landItem || landItem; usedTm = tmC[1].d; midErr = mid2.err; }
       else if (mid2.err) midErr = midErr || mid2.err;
     }
-if ((!taItem || !landItem) && refNow !== now) {
-  const nh = now.getUTCHours();
-  const nowTm = nh >= 18 ? { d: now, fc: `${fmtYmd(now)}1800` }
-    : nh >= 6 ? { d: now, fc: `${fmtYmd(now)}0600` }
-    : { d: addDaysUtc(now, -1), fc: `${fmtYmd(addDaysUtc(now, -1))}1800` };
-  const midNow = await fetchMidPair(key, nowTm.fc);
-  if (midNow.taItem || midNow.landItem) {
-    taItem = midNow.taItem || taItem;
-    landItem = midNow.landItem || landItem;
-    usedTm = nowTm.d;
-    midErr = null;
-  }
-}
+    if ((!taItem || !landItem) && refNow !== now) {
+      const nh = now.getUTCHours();
+      const nowTm = nh >= 18 ? { d: now, fc: `${fmtYmd(now)}1800` }
+        : nh >= 6 ? { d: now, fc: `${fmtYmd(now)}0600` }
+        : { d: addDaysUtc(now, -1), fc: `${fmtYmd(addDaysUtc(now, -1))}1800` };
+      const midNow = await fetchMidPair(key, nowTm.fc);
+      if (midNow.taItem || midNow.landItem) {
+        taItem = midNow.taItem || taItem;
+        landItem = midNow.landItem || landItem;
+        usedTm = nowTm.d;
+        midErr = null;
+      }
+    }
+
     const byDate = {};
     for (const it of vItems) {
       const d = it.fcstDate;
@@ -538,26 +574,27 @@ if ((!taItem || !landItem) && refNow !== now) {
         });
       } else {
         const diff = off;
-const idx = Math.min(10, Math.max(3, diff));
-const wfAm = landItem?.[`wf${idx}Am`] || landItem?.[`wf${idx}`] || "구름많음";
-const wfPm = landItem?.[`wf${idx}Pm`] || landItem?.[`wf${idx}`] || wfAm;
-const shortMin = hasShort && b.tmps?.length ? Math.round(Math.min(...b.tmps)) : "";
-const shortMax = hasShort && b.tmps?.length ? Math.round(Math.max(...b.tmps)) : "";
-const rawMin = taItem?.[`taMin${idx}`];
-const rawMax = taItem?.[`taMax${idx}`];
-const midMin = (rawMin !== undefined && rawMin !== null && rawMin !== "") ? Math.round(Number(rawMin)) : "";
-const midMax = (rawMax !== undefined && rawMax !== null && rawMax !== "") ? Math.round(Number(rawMax)) : "";
-midTerm.push({
-  dateTitle, subLabel, dow,
-  amIcon: wfTextToIcon(wfAm), pmIcon: wfTextToIcon(wfPm),
- min: midMin !== "" ? midMin : (b.tmn ?? shortMin ?? taItem?.[`taMin${idx + 1}`] ?? taItem?.[`taMin${idx - 1}`] ?? ""),
-      max: midMax !== "" ? midMax : (b.tmx ?? shortMax ?? taItem?.[`taMax${idx + 1}`] ?? taItem?.[`taMax${idx - 1}`] ?? ""),
- amPop: landItem?.[`rnSt${idx}Am`] ?? landItem?.[`rnSt${idx}`] ?? 0,
-      pmPop: landItem?.[`rnSt${idx}Pm`] ?? landItem?.[`rnSt${idx}`] ?? 0,
-    });
-  }
-}
-    
+        const idx = Math.min(10, Math.max(3, diff));
+        const wfAm = landItem?.[`wf${idx}Am`] || landItem?.[`wf${idx}`] || "구름많음";
+        const wfPm = landItem?.[`wf${idx}Pm`] || landItem?.[`wf${idx}`] || wfAm;
+        const shortMin = hasShort && b.tmps?.length ? Math.round(Math.min(...b.tmps)) : "";
+        const shortMax = hasShort && b.tmps?.length ? Math.round(Math.max(...b.tmps)) : "";
+        const rawMin = taItem?.[`taMin${idx}`];
+        const rawMax = taItem?.[`taMax${idx}`];
+        const midMin = (rawMin !== undefined && rawMin !== null && rawMin !== "") ? Math.round(Number(rawMin)) : "";
+        const midMax = (rawMax !== undefined && rawMax !== null && rawMax !== "") ? Math.round(Number(rawMax)) : "";
+        midTerm.push({
+          dateTitle, subLabel, dow,
+          amIcon: wfTextToIcon(wfAm),
+          pmIcon: wfTextToIcon(wfPm),
+          min: midMin !== "" ? midMin : (b.tmn ?? shortMin ?? taItem?.[`taMin${idx + 1}`] ?? taItem?.[`taMin${idx - 1}`] ?? ""),
+          max: midMax !== "" ? midMax : (b.tmx ?? shortMax ?? taItem?.[`taMax${idx + 1}`] ?? taItem?.[`taMax${idx - 1}`] ?? ""),
+          amPop: landItem?.[`rnSt${idx}Am`] ?? landItem?.[`rnSt${idx}`] ?? 0,
+          pmPop: landItem?.[`rnSt${idx}Pm`] ?? landItem?.[`rnSt${idx}`] ?? 0,
+        });
+      }
+    }
+
     return { ok: true, shortTerm, midTerm, midWarning: (!taItem || !landItem) ? `중기예보 미수신 (${midErr || "응답없음"})` : null, wrnError };
   } catch (e) {
     return { ok: false, reason: "통신오류", detail: String(e.message || e) };
@@ -1124,7 +1161,7 @@ function drawHangangLogo(ctx, x, y, w, h) {
 
 function drawSunCore(ctx, cx, cy, r) {
   ctx.fillStyle = "rgba(253, 224, 71, 0.38)"; ctx.beginPath(); ctx.arc(cx, cy, r * 1.24, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#facc15";
+  ctx.fillStyle = "#f59e0b";
   for (var i = 0; i < 8; i++) { var ang = (i * Math.PI) / 4; ctx.beginPath(); ctx.arc(cx + Math.cos(ang) * r * 1.32, cy + Math.sin(ang) * r * 1.32, Math.max(1.5, r * 0.16), 0, Math.PI * 2); ctx.fill(); }
   var sg = ctx.createRadialGradient(cx - r * 0.28, cy - r * 0.3, r * 0.1, cx, cy, r);
   sg.addColorStop(0, "#fde047"); sg.addColorStop(0.55, "#f59e0b"); sg.addColorStop(1, "#ea580c");
@@ -1139,11 +1176,11 @@ function drawCloudShape(ctx, cx, cy, s, cTop, cBot) {
   ctx.fillRect(cx - s * 0.52, cy + s * 0.12, s * 1.0, s * 0.40); ctx.fill();
 }
 function drawUmbrella(ctx, cx, cy, s) {
-  ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 2.2; ctx.lineCap = "round";
+  ctx.strokeStyle = "#64748b"; ctx.lineWidth = 2.2; ctx.lineCap = "round";
   ctx.beginPath(); ctx.moveTo(cx, cy - s * 0.82); ctx.lineTo(cx, cy + s * 0.62); ctx.stroke();
   ctx.strokeStyle = "#65a30d"; ctx.lineWidth = 2.8;
   ctx.beginPath(); ctx.arc(cx + s * 0.16, cy + s * 0.62, s * 0.16, Math.PI, 0, true); ctx.stroke();
-  var ug = ctx.createLinearGradient(cx, cy - s * 0.72, cx, cy + s * 0.12); ug.addColorStop(0, "#a3e635"); ug.addColorStop(1, "#65a30d");
+  var ug = ctx.createLinearGradient(cx, cy - s * 0.72, cx, cy + s * 0.12); ug.addColorStop(0, "#84cc16"); ug.addColorStop(1, "#4d7c0f");
   ctx.fillStyle = ug; ctx.beginPath(); ctx.arc(cx, cy + s * 0.05, s * 0.76, Math.PI, 0, false);
   ctx.quadraticCurveTo(cx + s * 0.50, cy - s * 0.12, cx + s * 0.25, cy + s * 0.05);
   ctx.quadraticCurveTo(cx, cy - s * 0.12, cx - s * 0.25, cy + s * 0.05);
@@ -1156,11 +1193,12 @@ function drawSnowflake(ctx, cx, cy, r) {
 function drawWeatherIcon(ctx, type, cx, cy, size) {
   ctx.save(); var s = size * 0.52;
   if (type === "sun") drawSunCore(ctx, cx, cy, s * 0.68);
-  else if (type === "partly") { drawSunCore(ctx, cx - s * 0.28, cy - s * 0.26, s * 0.48); drawCloudShape(ctx, cx + s * 0.16, cy + s * 0.24, s * 0.78, "#ffffff", "#d1d5db"); ctx.strokeStyle = "rgba(148,163,184,0.45)"; ctx.lineWidth = 0.8; ctx.stroke(); }
+  else if (type === "partly") { drawSunCore(ctx, cx - s * 0.28, cy - s * 0.26, s * 0.48); drawCloudShape(ctx, cx + s * 0.16, cy + s * 0.24, s * 0.78, "#e5e7eb", "#9ca3af"); ctx.strokeStyle = "rgba(107,114,128,0.45)"; ctx.lineWidth = 0.8; ctx.stroke(); }
   else if (type === "rain") drawUmbrella(ctx, cx, cy + 1, s * 0.96);
-  else if (type === "snow") { drawCloudShape(ctx, cx, cy - s * 0.18, s * 0.72, "#e2e8f0", "#94a3b8"); drawSnowflake(ctx, cx - s * 0.3, cy + s * 0.55, 4); drawSnowflake(ctx, cx + s * 0.3, cy + s * 0.55, 4); }
+  else if (type === "rain_sun") { drawSunCore(ctx, cx + s * 0.46, cy - s * 0.34, s * 0.44); drawUmbrella(ctx, cx - s * 0.16, cy + 1, s * 0.88); }
+  else if (type === "snow") { drawCloudShape(ctx, cx, cy - s * 0.18, s * 0.72, "#cbd5e1", "#94a3b8"); drawSnowflake(ctx, cx - s * 0.3, cy + s * 0.55, 4); drawSnowflake(ctx, cx + s * 0.3, cy + s * 0.55, 4); }
   else if (type === "rain_snow") { drawUmbrella(ctx, cx - s * 0.18, cy, s * 0.82); drawSnowflake(ctx, cx + s * 0.56, cy + s * 0.35, 4.5); }
-  else { drawCloudShape(ctx, cx - s * 0.22, cy - s * 0.14, s * 0.70, "#b4bcc6", "#858e9b"); drawCloudShape(ctx, cx + s * 0.18, cy + s * 0.18, s * 0.74, "#edf1f5", "#b8c0ca"); }
+  else { drawCloudShape(ctx, cx - s * 0.22, cy - s * 0.14, s * 0.68, "#9ca3af", "#6b7280"); drawCloudShape(ctx, cx + s * 0.18, cy + s * 0.16, s * 0.72, "#cbd5e1", "#9ca3af"); }
   ctx.restore();
 }
 
@@ -1288,12 +1326,12 @@ function renderCanvas() {
     drawTextCenter(ctx, "오후", cx + colW / 2, y1, colW / 2, mRows[1], "bold 12px 'Malgun Gothic', sans-serif", "#475569");
     drawWeatherIcon(ctx, it.amIcon, cx + colW * 0.25, y2 + mRows[2] * 0.5, 29);
     drawWeatherIcon(ctx, it.pmIcon, cx + colW * 0.75, y2 + mRows[2] * 0.5, 29);
-   var fallbackMin = (mt[d - 1] && mt[d - 1].min !== "" ? mt[d - 1].min : "") || (mt[d + 1] && mt[d + 1].min !== "" ? mt[d + 1].min : "");
-var fallbackMax = (mt[d - 1] && mt[d - 1].max !== "" ? mt[d - 1].max : "") || (mt[d + 1] && mt[d + 1].max !== "" ? mt[d + 1].max : "");
-var showMin = it.min !== "" ? it.min : fallbackMin;
-var showMax = it.max !== "" ? it.max : fallbackMax;
-drawTextCenter(ctx, showMin !== "" ? showMin + "℃" : "-", cx, y3, colW / 2, mRows[3], "bold 14px 'Malgun Gothic', sans-serif", "#0284c7");
-drawTextCenter(ctx, showMax !== "" ? showMax + "℃" : "-", cx + colW / 2, y3, colW / 2, mRows[3], "bold 14px 'Malgun Gothic', sans-serif", "#dc2626");
+    var fallbackMin = (mt[d - 1] && mt[d - 1].min !== "" ? mt[d - 1].min : "") || (mt[d + 1] && mt[d + 1].min !== "" ? mt[d + 1].min : "");
+    var fallbackMax = (mt[d - 1] && mt[d - 1].max !== "" ? mt[d - 1].max : "") || (mt[d + 1] && mt[d + 1].max !== "" ? mt[d + 1].max : "");
+    var showMin = it.min !== "" ? it.min : fallbackMin;
+    var showMax = it.max !== "" ? it.max : fallbackMax;
+    drawTextCenter(ctx, showMin !== "" ? showMin + "℃" : "-", cx, y3, colW / 2, mRows[3], "bold 14px 'Malgun Gothic', sans-serif", "#0284c7");
+    drawTextCenter(ctx, showMax !== "" ? showMax + "℃" : "-", cx + colW / 2, y3, colW / 2, mRows[3], "bold 14px 'Malgun Gothic', sans-serif", "#dc2626");
     drawTextCenter(ctx, it.amPop + "%", cx, y4, colW / 2, mRows[4], "bold 12px 'Malgun Gothic', sans-serif", Number(it.amPop) >= 60 ? "#1d4ed8" : "#334155");
     drawTextCenter(ctx, it.pmPop + "%", cx + colW / 2, y4, colW / 2, mRows[4], "bold 12px 'Malgun Gothic', sans-serif", Number(it.pmPop) >= 60 ? "#1d4ed8" : "#334155");
     if (d > 0) { ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, y + 6); ctx.lineTo(cx, y + midH - 6); ctx.stroke(); ctx.restore(); }
