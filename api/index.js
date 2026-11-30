@@ -331,16 +331,6 @@ function parseSeoulWarnings(t6) {
 
 const degToDirKo = (deg) => ["북풍", "북동풍", "동풍", "남동풍", "남풍", "남서풍", "서풍", "북서풍"][Math.round(((Number(deg) % 360) / 45)) % 8] || "서풍";
 
-/**
- * 날씨누리 기준 아이콘 매핑:
- * - rain_sun : 맑음/구름조금/구름많음 + 비/소나기 혼합 (우산 + 해)
- * - rain     : 비 / 소나기 (초록 우산)
- * - rain_snow: 비/눈 혼합
- * - snow     : 눈
- * - sun      : 맑음
- * - partly   : 구름많음 / 구름조금
- * - cloud    : 흐림 (회색 구름)
- */
 function skyPtyToIcon(sky, pty) {
   const p = Number(pty || 0);
   const s = Number(sky || 1);
