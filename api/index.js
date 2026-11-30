@@ -667,12 +667,13 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       const midIdx = Math.min(10, Math.max(3, diffUtcDays(dt, usedTm)));
 
       if (hasShortAny && off <= 4 && (hasShortAm || hasShortPm)) {
-        const amIcon = hasShortAm
+       let amIcon = hasShortAm
           ? skyPtyToIcon(b.amSky, b.amPty)
           : (off === 0 ? "none" : wfTextToIcon(landItem?.[`wf${midIdx}Am`] || landItem?.[`wf${midIdx}`] || "구름많음"));
         const pmIcon = hasShortPm
           ? skyPtyToIcon(b.pmSky, b.pmPty)
           : wfTextToIcon(landItem?.[`wf${midIdx}Pm`] || landItem?.[`wf${midIdx}`] || "구름많음");
+        if (amIcon === "rain" && pmIcon === "sun") amIcon = "rain_sun";
 
         const fallbackMin = taItem?.[`taMin${midIdx}`] ?? "";
         const fallbackMax = taItem?.[`taMax${midIdx}`] ?? "";
@@ -1423,6 +1424,22 @@ function drawSnowflake(ctx, cx, cy, r) {
   ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2; ctx.lineCap = "round";
   for (var i = 0; i < 3; i++) { var a = (i * Math.PI) / 3; ctx.beginPath(); ctx.moveTo(cx - Math.cos(a) * r, cy - Math.sin(a) * r); ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); ctx.stroke(); }
 }
+function drawClosedUmbrella(ctx, cx, cy, s) {
+  ctx.strokeStyle = "#64748b"; ctx.lineWidth = 2.1; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(cx, cy - s * 0.88); ctx.lineTo(cx, cy + s * 0.62); ctx.stroke();
+  ctx.strokeStyle = "#65a30d"; ctx.lineWidth = 2.8;
+  ctx.beginPath(); ctx.arc(cx + s * 0.16, cy + s * 0.62, s * 0.16, Math.PI, 0, true); ctx.stroke();
+  var ug = ctx.createLinearGradient(cx - s * 0.35, cy - s * 0.72, cx + s * 0.35, cy + s * 0.42);
+  ug.addColorStop(0, "#84cc16"); ug.addColorStop(1, "#4d7c0f");
+  ctx.fillStyle = ug;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - s * 0.72);
+  ctx.lineTo(cx + s * 0.38, cy + s * 0.36);
+  ctx.quadraticCurveTo(cx + s * 0.18, cy + s * 0.22, cx, cy + s * 0.38);
+  ctx.quadraticCurveTo(cx - s * 0.18, cy + s * 0.22, cx - s * 0.38, cy + s * 0.36);
+  ctx.closePath();
+  ctx.fill();
+}
 function drawWeatherIcon(ctx, type, cx, cy, size) {
   if (type === "none") {
     ctx.save();
@@ -1438,7 +1455,7 @@ function drawWeatherIcon(ctx, type, cx, cy, size) {
   if (type === "sun") drawSunCore(ctx, cx, cy, s * 0.68);
   else if (type === "partly") { drawSunCore(ctx, cx - s * 0.28, cy - s * 0.26, s * 0.48); drawCloudShape(ctx, cx + s * 0.16, cy + s * 0.24, s * 0.78, "#e5e7eb", "#9ca3af"); ctx.strokeStyle = "rgba(107,114,128,0.45)"; ctx.lineWidth = 0.8; ctx.stroke(); }
   else if (type === "rain") drawUmbrella(ctx, cx, cy + 1, s * 0.96);
-  else if (type === "rain_sun") { drawSunCore(ctx, cx + s * 0.46, cy - s * 0.34, s * 0.44); drawUmbrella(ctx, cx - s * 0.16, cy + 1, s * 0.88); }
+  else if (type === "rain_sun") { drawSunCore(ctx, cx + s * 0.36, cy - s * 0.28, s * 0.46); drawClosedUmbrella(ctx, cx - s * 0.18, cy + 1, s * 0.96); }
   else if (type === "snow") { drawCloudShape(ctx, cx, cy - s * 0.18, s * 0.72, "#cbd5e1", "#94a3b8"); drawSnowflake(ctx, cx - s * 0.3, cy + s * 0.55, 4); drawSnowflake(ctx, cx + s * 0.3, cy + s * 0.55, 4); }
   else if (type === "rain_snow") { drawUmbrella(ctx, cx - s * 0.18, cy, s * 0.82); drawSnowflake(ctx, cx + s * 0.56, cy + s * 0.35, 4.5); }
   else { drawCloudShape(ctx, cx - s * 0.22, cy - s * 0.14, s * 0.68, "#9ca3af", "#6b7280"); drawCloudShape(ctx, cx + s * 0.18, cy + s * 0.16, s * 0.72, "#cbd5e1", "#9ca3af"); }
