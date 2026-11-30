@@ -353,7 +353,6 @@ function wfTextToIcon(t) {
   if (hasSnow) return "snow";
   if (hasRain) return hasClear ? "rain_sun" : "rain";
   if (hasClear && !s.includes("구름") && !s.includes("흐림")) return "sun";
-  // 날씨누리 중기예보에서는 '구름많음'과 '흐림' 모두 회색 구름 아이콘으로 표기
   return "cloud";
 }
 
@@ -514,7 +513,7 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       }
     }
 
-   const targetYmd = fmtYmd(targetDate);
+    const targetYmd = fmtYmd(targetDate);
     const targetHm = targetDate.getUTCHours() * 100 + targetDate.getUTCMinutes();
 
     const byDate = {};
@@ -811,7 +810,7 @@ async function doLogin(e) {
 </html>`;
 
 /* ============================================================================
-3. 모바일 원스톱 웹앱 HTML
+3. 모바일 원스톱 웹앱 HTML (날씨누리 일별 예보 수동 보정 지원)
 ============================================================================ */
 const HTML_APP = `<!DOCTYPE html>
 <html lang="ko">
@@ -855,6 +854,8 @@ const HTML_APP = `<!DOCTYPE html>
   .mini-tools button { flex:1; border:1px solid #cbd5e1; background:#fff; border-radius:6px; padding:5px; font-size:11px; font-weight:700; color:#334155; cursor:pointer; }
   .row2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .row3 { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .row4 { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+  @media (max-width:600px) { .row4 { grid-template-columns:repeat(2,1fr); } }
   label.fld { display:block; font-size:11px; font-weight:700; color:#475569; margin-bottom:3px; }
   input[type=text], input[type=datetime-local], select { width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; background:#fff; color:#0f172a; }
   .base-time-box { background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:10px; margin-bottom:10px; }
@@ -866,6 +867,10 @@ const HTML_APP = `<!DOCTYPE html>
   .shift-btns button { border:1px solid #cbd5e1; background:#fff; color:#1e293b; border-radius:7px; padding:7px 2px; font-size:12px; font-weight:800; cursor:pointer; }
   .shift-btns button:active { background:#dbeafe; border-color:#1e64c8; color:#1e40af; }
   .base-hint { margin-top:6px; font-size:11px; color:#475569; }
+  .override-box { margin-top:10px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:10px; }
+  .override-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+  .override-head span { font-size:12px; font-weight:800; color:#0b2d52; }
+  .override-reset { border:1px solid #94a3b8; background:#fff; color:#334155; border-radius:6px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer; }
   .jamsu-helper { margin-top:6px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:7px 9px; font-size:11px; color:#334155; display:none; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; }
   .jamsu-helper button { border:1px solid #1e64c8; background:#eff6ff; color:#1e40af; border-radius:6px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer; }
   .opt-row { margin-top:10px; display:flex; align-items:center; gap:6px; font-size:12px; color:#475569; }
@@ -909,7 +914,7 @@ const HTML_APP = `<!DOCTYPE html>
   </section>
 
   <section class="card">
-    <div class="card-title"><span>3. 보고 시각 · 기준 시점 · 결빙/시정 · 방류량/잠수교 확인</span></div>
+    <div class="card-title"><span>3. 보고 시각 · 기준 시점 · 예보/결빙/시정 · 방류량 확인</span></div>
     <div class="row2" style="margin-bottom:8px;">
       <div><label class="fld">보고 날짜·시각 표기 (보고서 출력문구)</label><input type="text" id="inReportTime" oninput="renderCanvas()"></div>
       <div><label class="fld">기상특보 현황 (서울 기준 · 특보 시 빨강 강조)</label><input type="text" id="inWarning" value="없음" oninput="syncQuickFields()"></div>
@@ -931,7 +936,30 @@ const HTML_APP = `<!DOCTYPE html>
       </div>
       <div class="base-hint" id="baseHint">예) 07:30 작성 시 [정시(:00)] 또는 시간 조절 버튼을 누르면 해당 시각 기준 관측치를 불러옵니다.</div>
     </div>
-    <div class="row2" style="margin-bottom:8px;">
+
+    <div class="override-box">
+      <div class="override-head">
+        <span>날씨누리 일별 예보 수동 맞춤(오늘/내일/모레 기온 및 0~10일차 오전·오후)</span>
+        <button type="button" class="override-reset" onclick="clearManualOverrides()">API 자동값으로 초기화</button>
+      </div>
+      <div class="row3" style="margin-bottom:8px;">
+        <div><label class="fld">오늘 최저 / 최고 (℃)</label><div class="row2"><input type="text" id="stMin0" placeholder="최저" oninput="onShortOverride()"><input type="text" id="stMax0" placeholder="최고" oninput="onShortOverride()"></div></div>
+        <div><label class="fld">내일 최저 / 최고 (℃)</label><div class="row2"><input type="text" id="stMin1" placeholder="최저" oninput="onShortOverride()"><input type="text" id="stMax1" placeholder="최고" oninput="onShortOverride()"></div></div>
+        <div><label class="fld">모레 최저 / 최고 (℃)</label><div class="row2"><input type="text" id="stMin2" placeholder="최저" oninput="onShortOverride()"><input type="text" id="stMax2" placeholder="최고" oninput="onShortOverride()"></div></div>
+      </div>
+      <div class="row4" style="margin-bottom:6px;">
+        <div><label class="fld">대상 날짜 선택</label><select id="midDaySel" onchange="loadDayOverrideToForm()"></select></div>
+        <div><label class="fld">오전 아이콘</label><select id="midAmIcon" onchange="saveDayOverrideFromForm()"><option value="none">- (없음)</option><option value="sun">맑음 (해)</option><option value="partly">구름조금/많음</option><option value="cloud">흐림 (구름)</option><option value="rain">비 (우산)</option><option value="rain_sun">비+해 (우산+해)</option><option value="snow">눈</option><option value="rain_snow">비/눈</option></select></div>
+        <div><label class="fld">오후 아이콘</label><select id="midPmIcon" onchange="saveDayOverrideFromForm()"><option value="none">- (없음)</option><option value="sun">맑음 (해)</option><option value="partly">구름조금/많음</option><option value="cloud">흐림 (구름)</option><option value="rain">비 (우산)</option><option value="rain_sun">비+해 (우산+해)</option><option value="snow">눈</option><option value="rain_snow">비/눈</option></select></div>
+        <div><label class="fld">기온 최저 / 최고</label><div class="row2"><input type="text" id="midMin" placeholder="최저" oninput="saveDayOverrideFromForm()"><input type="text" id="midMax" placeholder="최고" oninput="saveDayOverrideFromForm()"></div></div>
+      </div>
+      <div class="row2">
+        <div><label class="fld">오전 강수확률 (예: 0%, 30%, 보통, 조금, -)</label><input type="text" id="midAmPop" placeholder="예: 0% 또는 보통" oninput="saveDayOverrideFromForm()"></div>
+        <div><label class="fld">오후 강수확률 (예: 30%, 60%, 보통, 조금, -)</label><input type="text" id="midPmPop" placeholder="예: 30% 또는 보통" oninput="saveDayOverrideFromForm()"></div>
+      </div>
+    </div>
+
+    <div class="row2" style="margin-top:8px; margin-bottom:8px;">
       <div><label class="fld">팔당댐 방류량 (㎡/s)</label><input type="text" id="inPaldang" placeholder="자동 연동" oninput="renderCanvas()"></div>
       <div><label class="fld">잠수교 통과높이 (m)</label><input type="text" id="inJamsu" placeholder="자동 변환" oninput="renderCanvas()"></div>
     </div>
@@ -970,6 +998,8 @@ var SITES = ["강서", "여의도", "잠실"], DAYS_KO_UI = ["일", "월", "화"
 var photos = [null, null, null], rotations = [0, 0, 0];
 var apiData = null, hrfcoData = null;
 var weatherErrors = {}, hrfcoErrors = {};
+var shortOverrides = [null, null, null];
+var midOverrides = Array.from({ length: 11 }, function() { return null; });
 var JAMSU_REF_KEY = "hangang_jamsu_ref_v5", CUSTOM_LOGO_KEY = "hangang_custom_logo_v6";
 var officialLogoImg = null, logoLoaded = false, fetchSeq = 0, fetchTimer = null;
 
@@ -987,6 +1017,87 @@ function onBaseTimeChange() { document.getElementById("inReportTime").value = fm
 function shiftBaseHours(dh) { var nx = new Date(parseLocalInput(document.getElementById("inBaseTime").value).getTime() + dh * 3600000); document.getElementById("inBaseTime").value = dateToLocalInput(nx); document.getElementById("inReportTime").value = fmtReportDate(nx); renderCanvas(); scheduleFetch(); }
 function snapToHour() { var c = parseLocalInput(document.getElementById("inBaseTime").value); c.setMinutes(0, 0, 0); document.getElementById("inBaseTime").value = dateToLocalInput(c); document.getElementById("inReportTime").value = fmtReportDate(c); renderCanvas(); scheduleFetch(); }
 function resetToNow() { initBaseTimeNow(); renderCanvas(); loadOfficialData(); }
+
+function initMidDaySelector() {
+  var sel = document.getElementById("midDaySel");
+  var base = parseLocalInput(document.getElementById("inBaseTime").value);
+  var html = "";
+  for (var i = 0; i < 11; i++) {
+    var dt = new Date(base.getTime() + i * 86400000);
+    var lbl = (i === 0 ? "오늘" : i === 1 ? "내일" : i === 2 ? "모레" : (i + 1) + "일차");
+    html += '<option value="' + i + '">' + dt.getDate() + '일 (' + DAYS_KO_UI[dt.getDay()] + ') · ' + lbl + '</option>';
+  }
+  sel.innerHTML = html;
+  loadDayOverrideToForm();
+}
+
+function syncShortInputsFromData() {
+  var st = (apiData && apiData.shortTerm) || [];
+  for (var i = 0; i < 3; i++) {
+    var ov = shortOverrides[i];
+    var baseMin = st[i] ? st[i].min : "";
+    var baseMax = st[i] ? st[i].max : "";
+    document.getElementById("stMin" + i).value = (ov && ov.min !== undefined) ? ov.min : baseMin;
+    document.getElementById("stMax" + i).value = (ov && ov.max !== undefined) ? ov.max : baseMax;
+  }
+}
+
+function onShortOverride() {
+  for (var i = 0; i < 3; i++) {
+    var mn = document.getElementById("stMin" + i).value.trim();
+    var mx = document.getElementById("stMax" + i).value.trim();
+    shortOverrides[i] = (mn !== "" || mx !== "") ? { min: mn, max: mx } : null;
+  }
+  renderCanvas();
+}
+
+function loadDayOverrideToForm() {
+  var idx = Number(document.getElementById("midDaySel").value || 0);
+  var mt = (apiData && apiData.midTerm && apiData.midTerm[idx]) || { amIcon:"sun", pmIcon:"sun", min:"", max:"", amPop:0, pmPop:0 };
+  var ov = midOverrides[idx] || {};
+  document.getElementById("midAmIcon").value = ov.amIcon || mt.amIcon || "sun";
+  document.getElementById("midPmIcon").value = ov.pmIcon || mt.pmIcon || "sun";
+  document.getElementById("midMin").value = ov.min !== undefined ? ov.min : (mt.min ?? "");
+  document.getElementById("midMax").value = ov.max !== undefined ? ov.max : (mt.max ?? "");
+  document.getElementById("midAmPop").value = ov.amPop !== undefined ? ov.amPop : (mt.amPop ?? 0);
+  document.getElementById("midPmPop").value = ov.pmPop !== undefined ? ov.pmPop : (mt.pmPop ?? 0);
+}
+
+function saveDayOverrideFromForm() {
+  var idx = Number(document.getElementById("midDaySel").value || 0);
+  midOverrides[idx] = {
+    amIcon: document.getElementById("midAmIcon").value,
+    pmIcon: document.getElementById("midPmIcon").value,
+    min: document.getElementById("midMin").value.trim(),
+    max: document.getElementById("midMax").value.trim(),
+    amPop: document.getElementById("midAmPop").value.trim(),
+    pmPop: document.getElementById("midPmPop").value.trim(),
+  };
+  renderCanvas();
+}
+
+function clearManualOverrides() {
+  shortOverrides = [null, null, null];
+  midOverrides = Array.from({ length: 11 }, function() { return null; });
+  syncShortInputsFromData();
+  loadDayOverrideToForm();
+  renderCanvas();
+}
+
+function formatPopText(raw) {
+  if (raw === undefined || raw === null || raw === "") return "0%";
+  var s = String(raw).trim();
+  if (s === "-") return "-";
+  if (/^\d+(\.\d+)?$/.test(s)) return s + "%";
+  return s;
+}
+
+function isHighPop(raw) {
+  var s = String(raw || "").trim();
+  var n = parseFloat(s.replace("%", ""));
+  if (!isNaN(n) && n >= 60) return true;
+  return s.indexOf("보통") >= 0 || s.indexOf("비") >= 0;
+}
 
 function loadOfficialLogo() {
   var saved = localStorage.getItem(CUSTOM_LOGO_KEY), img = new Image();
@@ -1086,6 +1197,8 @@ async function fetchWeatherPart(mySeq, p) {
     document.getElementById("inReportTime").value = g.year + "년 " + g.month + "월 " + g.day + "일 (" + g.dow + ")  " + g.hhmm;
     document.getElementById("inWarning").value = (data.shortTerm[0] && data.shortTerm[0].warning) || "없음";
     document.getElementById("syncTime").textContent = "기준: " + g.month + "/" + g.day + " " + g.hhmm;
+    initMidDaySelector();
+    syncShortInputsFromData();
     updateBaseHint(); updateErrNote(); renderCanvas();
   } catch {
     if (mySeq !== fetchSeq) return;
@@ -1290,7 +1403,18 @@ function renderCanvas() {
   ctx.fillText("□ 오늘과 내일 날씨", mx, y);
   y += 16;
 
-  var st = (apiData && apiData.shortTerm) || [{ label:"오늘", min:"", max:"", wind:"-", warning:"없음" }, { label:"내일", min:"", max:"", wind:"-", warning:"없음" }, { label:"모레", min:"", max:"", wind:"-", warning:"없음" }];
+  var rawSt = (apiData && apiData.shortTerm) || [{ label:"오늘", min:"", max:"", wind:"-", warning:"없음" }, { label:"내일", min:"", max:"", wind:"-", warning:"없음" }, { label:"모레", min:"", max:"", wind:"-", warning:"없음" }];
+  var st = rawSt.map(function(item, idx) {
+    var ov = shortOverrides[idx];
+    return {
+      label: item.label,
+      min: (ov && ov.min !== undefined && ov.min !== "") ? ov.min : item.min,
+      max: (ov && ov.max !== undefined && ov.max !== "") ? ov.max : item.max,
+      wind: item.wind,
+      warning: item.warning,
+    };
+  });
+
   var c0 = 266, cDay = (cw - c0) / 3;
   drawCell(ctx, mx, y, c0, 80, "#767676", "#222", 1.5);
   drawTextCenter(ctx, "구    분", mx, y, c0, 80, "bold 25px 'Malgun Gothic', sans-serif", "#fff");
@@ -1341,7 +1465,20 @@ function renderCanvas() {
 
   var mt = (apiData && apiData.midTerm) || [];
   for (var d = 0; d < 11; d++) {
-    var it = mt[d] || { dateTitle:"-", subLabel:"", dow:"", amIcon:"sun", pmIcon:"sun", min:"", max:"", amPop:0, pmPop:0 };
+    var baseIt = mt[d] || { dateTitle:"-", subLabel:"", dow:"", amIcon:"sun", pmIcon:"sun", min:"", max:"", amPop:0, pmPop:0 };
+    var ov = midOverrides[d] || {};
+    var it = {
+      dateTitle: baseIt.dateTitle,
+      subLabel: baseIt.subLabel,
+      dow: baseIt.dow,
+      amIcon: ov.amIcon || baseIt.amIcon,
+      pmIcon: ov.pmIcon || baseIt.pmIcon,
+      min: (ov.min !== undefined && ov.min !== "") ? ov.min : baseIt.min,
+      max: (ov.max !== undefined && ov.max !== "") ? ov.max : baseIt.max,
+      amPop: (ov.amPop !== undefined && ov.amPop !== "") ? ov.amPop : baseIt.amPop,
+      pmPop: (ov.pmPop !== undefined && ov.pmPop !== "") ? ov.pmPop : baseIt.pmPop,
+    };
+
     var cx = midX + lblW + d * colW, dayCol = it.dow === "일" ? "#dc2626" : it.dow === "토" ? "#2563eb" : "#111827";
     if (d === 0) {
       ctx.fillStyle = "#e5e9f2"; ctx.fillRect(cx + 2, y + 4, colW - 4, mRows[0] - 6);
@@ -1360,13 +1497,15 @@ function renderCanvas() {
     var fallbackMax = (mt[d - 1] && mt[d - 1].max !== "" ? mt[d - 1].max : "") || (mt[d + 1] && mt[d + 1].max !== "" ? mt[d + 1].max : "");
     var showMin = it.min !== "" ? it.min : fallbackMin;
     var showMax = it.max !== "" ? it.max : fallbackMax;
-    drawTextCenter(ctx, showMin !== "" ? showMin + "℃" : "-", cx, y3, colW / 2, mRows[3], "bold 13px 'Malgun Gothic', sans-serif", "#0284c7");
-    drawTextCenter(ctx, showMax !== "" ? showMax + "℃" : "-", cx + colW / 2, y3, colW / 2, mRows[3], "bold 13px 'Malgun Gothic', sans-serif", "#dc2626");
+    var minDisp = (showMin !== "" && showMin != null) ? (String(showMin).indexOf("℃") >= 0 ? showMin : showMin + "℃") : "-";
+    var maxDisp = (showMax !== "" && showMax != null) ? (String(showMax).indexOf("℃") >= 0 ? showMax : showMax + "℃") : "-";
+    drawTextCenter(ctx, minDisp, cx, y3, colW / 2, mRows[3], "bold 13px 'Malgun Gothic', sans-serif", "#0284c7");
+    drawTextCenter(ctx, maxDisp, cx + colW / 2, y3, colW / 2, mRows[3], "bold 13px 'Malgun Gothic', sans-serif", "#dc2626");
 
-    var amPopTxt = it.amPop === "-" ? "-" : it.amPop + "%";
-    var pmPopTxt = it.pmPop === "-" ? "-" : it.pmPop + "%";
-    drawTextCenter(ctx, amPopTxt, cx, y4, colW / 2, mRows[4], "bold 11.5px 'Malgun Gothic', sans-serif", Number(it.amPop) >= 60 ? "#1d4ed8" : "#334155");
-    drawTextCenter(ctx, pmPopTxt, cx + colW / 2, y4, colW / 2, mRows[4], "bold 11.5px 'Malgun Gothic', sans-serif", Number(it.pmPop) >= 60 ? "#1d4ed8" : "#334155");
+    var amPopTxt = formatPopText(it.amPop);
+    var pmPopTxt = formatPopText(it.pmPop);
+    drawTextCenter(ctx, amPopTxt, cx, y4, colW / 2, mRows[4], "bold 11px 'Malgun Gothic', sans-serif", isHighPop(it.amPop) ? "#1d4ed8" : "#334155");
+    drawTextCenter(ctx, pmPopTxt, cx + colW / 2, y4, colW / 2, mRows[4], "bold 11px 'Malgun Gothic', sans-serif", isHighPop(it.pmPop) ? "#1d4ed8" : "#334155");
     if (d > 0) { ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, y + 6); ctx.lineTo(cx, y + midH - 6); ctx.stroke(); ctx.restore(); }
   }
   ctx.strokeStyle = "#222"; ctx.lineWidth = 1.5;
@@ -1509,6 +1648,7 @@ function downloadJpg() {
 
 initCctvUI();
 initBaseTimeNow();
+initMidDaySelector();
 loadOfficialLogo();
 renderCanvas();
 loadOfficialData();
