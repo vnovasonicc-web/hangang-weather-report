@@ -1487,16 +1487,59 @@ async function handleShipApi(res, parsedUrl, keys) {
     const kmaKey = safeEncodeKey(keys.KMA_API_KEY);
     const hrfcoKey = String(keys.HRFCO_API_KEY || "").trim();
 
-    // 1. 팔당댐 방류량 조회
-    const damRes = hrfcoKey ? await fetchHrfcoPath(hrfcoKey, `/dam/list/10M/${PALDANG_DAM_CODE}/${ymd}0000/${ymd}2350.json`, 6000) : { ok: false };
-    const damList = damRes.ok && Array.isArray(damRes.json?.content) ? damRes.json.content : [];
+    // 1. 팔당댐 방류량 조회 (당일 조회 지연/누락 대비 타임아웃 및 폴백 보강)
+  const damRes = hrfcoKey
+    ? await fetchHrfcoPath(hrfcoKey, `/dam/list/10M/${PALDANG_DAM_CODE}/${ymd}0000/${ymd}2350.json`, 9000)
+    : { ok: false };
+  let damList = damRes.ok && Array.isArray(damRes.json?.content) ? damRes.json.content : [];
+  if (!damList.length && hrfcoKey) {
+    const damLatest = await fetchHrfcoPath(hrfcoKey, `/dam/list/10M.json`, 9000);
+    if (damLatest.ok && Array.isArray(damLatest.json?.content)) {
+      damList = damLatest.json.content.filter((d) => String(d.damcd || d.mngcd || "") === String(PALDANG_DAM_CODE));
+    }
+  }
 
-    // 2. 기상청 데이터 조회
-    let asosList = [];
-    let ncstMap = {};
-    let fcstMap = {};
+  // 2. 기상청 데이터 조회
+  let asosList = [];
+  let ncstMap = {};
+  let fcstMap = {};
+  let cityObsMap = {};
 
-   if (!isRecent) {
+  const fetchCityObsSeoul = async (yyyy, mm, dd, hhStr) => {
+    const tmParam = encodeURIComponent(`${yyyy}.${Number(mm)}.${Number(dd)}.${hhStr}:00`);
+    const url = `https://www.weather.go.kr/w/weather/land/city-obs.do?auto_man=m&stn=0&dtm=-3&type=t99&reg=109&tm=${tmParam}`;
+    try {
+      const res = await fetchWithTimeout(url, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          "Accept-Language": "ko-KR,ko;q=0.9",
+        },
+      }, 6000);
+      if (!res.ok) return null;
+      const html = await res.text();
+      const trMatches = html.match(/<tr[\s\S]*?<\/tr>/gi) || [];
+      for (const tr of trMatches) {
+        const cells = [...tr.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((m) =>
+          m[1].replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim()
+        );
+        if (cells.length >= 3 && (cells[0] === "서울" || cells[0].startsWith("서울 "))) {
+          const weatherText = cells[1] && cells[1] !== "-" ? cells[1] : "";
+          const visRaw = cells[2] && cells[2] !== "-" ? cells[2] : "";
+          if (weatherText || visRaw) {
+            return {
+              weather: weatherText || null,
+              vis: visRaw ? formatShipVis(visRaw) : null,
+            };
+          }
+        }
+      }
+    } catch {}
+    return null;
+  };
+
+  const [yyyy, mm, dd] = dateStr.split("-");
+
+  if (!isRecent) {
     const asosUrl = `https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList?serviceKey=${kmaKey}&numOfRows=50&pageNo=1&dataType=JSON&dataCd=ASOS&dateCd=HR&startDt=${ymd}&startHh=00&endDt=${ymd}&endHh=23&stnIds=108`;
     const asosRes = await fetchJsonSafe(asosUrl, 8000);
     asosList = extractItems(asosRes.json);
@@ -1504,6 +1547,16 @@ async function handleShipApi(res, parsedUrl, keys) {
     const asosUrl = `https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList?serviceKey=${kmaKey}&numOfRows=50&pageNo=1&dataType=JSON&dataCd=ASOS&dateCd=HR&startDt=${ymd}&startHh=00&endDt=${ymd}&endHh=23&stnIds=108`;
     const asosRes = await fetchJsonSafe(asosUrl, 5000);
     asosList = extractItems(asosRes.json);
+
+    const cityPromises = times.map(async (t) => {
+      const hhStr = String(Number(t.split(":")[0] || 0)).padStart(2, "0");
+      const parsed = await fetchCityObsSeoul(yyyy, mm, dd, hhStr);
+      return { hh: hhStr, parsed };
+    });
+    const cityResults = await Promise.all(cityPromises);
+    for (const cr of cityResults) {
+      if (cr.parsed) cityObsMap[cr.hh] = cr.parsed;
+    }
 
     const baseDt = ymd === todayYmd ? `${ymd}0200` : `${yesterdayYmd}2300`;
     const vUrl = `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${kmaKey}&numOfRows=900&pageNo=1&dataType=JSON&base_date=${baseDt.slice(0, 8)}&base_time=${baseDt.slice(8)}&nx=60&ny=127`;
@@ -1587,6 +1640,10 @@ async function handleShipApi(res, parsedUrl, keys) {
         if (f.WSD !== undefined) windSpd = Number(f.WSD).toFixed(1);
       }
     }
+
+    const cObs = cityObsMap[hh];
+    if (cObs?.weather) weather = cObs.weather;
+    if (cObs?.vis) vis = cObs.vis;
 
     return { time: `${hh}:${String(mmRaw || "00").padStart(2, "0")}`, weather, vis, windDir, windSpd, dam: damVal };
   });
