@@ -604,7 +604,7 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     const ensureDay = (d) => {
       if (!byDate[d]) {
         byDate[d] = {
-          tmn: null, tmx: null, tmps: [], vecs: [], wsds: [],
+          tmn: null, tmx: null, tmps: [], remTmps: [], vecs: [], wsds: [],
           amSky: [], amPty: [], amPop: [],
           pmSky: [], pmPty: [], pmPop: [], pmPop12: [],
         };
@@ -619,7 +619,11 @@ async function fetchKmaAll(rawKey, now, targetDate) {
 
       if (it.category === "TMN") b.tmn = Math.round(Number(val));
       if (it.category === "TMX") b.tmx = Math.round(Number(val));
-      if (it.category === "TMP") b.tmps.push(Number(val));
+      if (it.category === "TMP") {
+        const nTmp = Number(val);
+        b.tmps.push(nTmp);
+        if (d === targetYmd && t >= targetHm) b.remTmps.push(nTmp);
+      }
       if (it.category === "VEC" && t >= 900 && t <= 1800) b.vecs.push(Number(val));
       if (it.category === "WSD" && t >= 900 && t <= 1800) b.wsds.push(Number(val));
 
@@ -671,13 +675,35 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     else if (wrnCode && wrnCode !== "00" && wrnCode !== "03") wrnError = `${wrnCode}:${wrnW.json?.response?.header?.resultMsg || "오류"}`;
     else { const wi = extractItems(wrnW.json); if (wi.length) warningText = parseSeoulWarnings(wi[0].t6); }
 
+    const resolveDayMin = (off, b, fallback = "") => {
+      if (off === 0 && targetHm >= 1200 && b?.remTmps?.length) {
+        return Math.round(Math.min(...b.remTmps));
+      }
+      if (b?.tmn !== null && b?.tmn !== undefined) return b.tmn;
+      if (b?.tmps?.length) return Math.round(Math.min(...b.tmps));
+      return fallback;
+    };
+
+    const resolvePmPop = (off, b, midIdx) => {
+      const pmPopSrc = b?.pmPop?.length ? b.pmPop : (b?.pmPop12 || []);
+      if (off === 1 && pmPopSrc.length) {
+        const avg = pmPopSrc.reduce((a, c) => a + Number(c || 0), 0) / pmPopSrc.length;
+        return Math.round(avg / 10) * 10;
+      }
+      let val = pmPopSrc.length ? Math.max(...pmPopSrc) : (landItem?.[`rnSt${midIdx}Pm`] ?? 0);
+      if (off === 4 && Number(val) === 0 && landItem?.[`rnSt${midIdx}Pm`] != null) {
+        val = Number(landItem[`rnSt${midIdx}Pm`]);
+      }
+      return val;
+    };
+
     const shortTerm = ["오늘", "내일", "모레"].map((lbl, off) => {
       const dt = addDaysUtc(targetDate, off), b = byDate[fmtYmd(dt)] || {};
       const vec = b.vecs?.length ? b.vecs[Math.floor(b.vecs.length / 2)] : 270;
       const wsd = b.wsds?.length ? Math.max(1, Math.round(b.wsds.reduce((a, c) => a + c, 0) / b.wsds.length)) : 1;
       return {
         label: `${lbl} (${DAYS_KO[dt.getUTCDay()]})`,
-        min: b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : ""),
+        min: resolveDayMin(off, b, ""),
         max: b.tmx ?? (b.tmps?.length ? Math.round(Math.max(...b.tmps)) : ""),
         wind: `${degToDirKo(vec)} / ${wsd < 4 ? "약" : wsd < 9 ? "약간 강" : "강"}`,
         warning: off === 0 ? warningText : "없음",
@@ -707,20 +733,15 @@ async function fetchKmaAll(rawKey, now, targetDate) {
 
         const fallbackMin = taItem?.[`taMin${midIdx}`] ?? "";
         const fallbackMax = taItem?.[`taMax${midIdx}`] ?? "";
-        const pmPopSrc = b.pmPop.length ? b.pmPop : b.pmPop12;
-        let pmPopVal = hasShortPm ? (pmPopSrc.length ? Math.max(...pmPopSrc) : 0) : (landItem?.[`rnSt${midIdx}Pm`] ?? 0);
-        if (off === 4 && Number(pmPopVal) === 0 && landItem?.[`rnSt${midIdx}Pm`] != null) {
-          pmPopVal = Number(landItem[`rnSt${midIdx}Pm`]);
-        }
 
         midTerm.push({
           dateTitle, subLabel, dow,
           amIcon,
           pmIcon,
-          min: b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : fallbackMin),
+          min: resolveDayMin(off, b, fallbackMin),
           max: b.tmx ?? (b.tmps?.length ? Math.round(Math.max(...b.tmps)) : fallbackMax),
           amPop: hasShortAm ? (b.amPop.length ? Math.max(...b.amPop) : 0) : (off === 0 ? "-" : (landItem?.[`rnSt${midIdx}Am`] ?? 0)),
-          pmPop: pmPopVal,
+          pmPop: hasShortPm ? resolvePmPop(off, b, midIdx) : (landItem?.[`rnSt${midIdx}Pm`] ?? 0),
         });
       } else {
         const wfAm = landItem?.[`wf${midIdx}Am`] || landItem?.[`wf${midIdx}`] || "구름많음";
