@@ -272,13 +272,9 @@ function parseSeoulWarnings(t6) {
 
 const degToDirKo = (deg) => ["북풍", "북동풍", "동풍", "남동풍", "남풍", "남서풍", "서풍", "북서풍"][Math.round(((Number(deg) % 360) / 45)) % 8] || "서풍";
 
-function getLatestVilageBase(refDate) {
-  const adj = addMinutesUtc(refDate, -15);
-  const h = adj.getUTCHours();
-  const slots = [2, 5, 8, 11, 14, 17, 20, 23];
-  let picked = -1;
-  for (const s of slots) { if (h >= s) picked = s; }
-  return picked < 0 ? { d: addDaysUtc(adj, -1), t: "2300" } : { d: adj, t: String(picked).padStart(2, "0") + "00" };
+function getLatestNcstBase(refDate) {
+  const adj = addMinutesUtc(refDate, -10);
+  return { d: adj, t: String(adj.getUTCHours()).padStart(2, "0") + "00" };
 }
 
 /**
@@ -434,17 +430,20 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     const h = refNow.getUTCHours();
 
     const latestV = getLatestVilageBase(refNow);
+    const latestN = getLatestNcstBase(refNow);
     const needBackup = latestV.t !== "0200" && latestV.t !== "0500";
     const needNoon = h >= 11 && latestV.t !== "1100";
     const backupV = h >= 5 ? { d: refNow, t: "0500" } : { d: refNow, t: "0200" };
 
     const mkV = (d, t, rows = 1000) => `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${key}&numOfRows=${rows}&pageNo=1&dataType=JSON&base_date=${fmtYmd(d)}&base_time=${t}&nx=${SEOUL_NX}&ny=${SEOUL_NY}`;
+    const mkN = (d, t) => `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?serviceKey=${key}&numOfRows=10&pageNo=1&dataType=JSON&base_date=${fmtYmd(d)}&base_time=${t}&nx=${SEOUL_NX}&ny=${SEOUL_NY}`;
     const tmC = h >= 18 ? [{ d: refNow, fc: `${fmtYmd(refNow)}1800` }, { d: refNow, fc: `${fmtYmd(refNow)}0600` }]
       : h >= 6 ? [{ d: refNow, fc: `${fmtYmd(refNow)}0600` }, { d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}1800` }]
       : [{ d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}1800` }, { d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}0600` }];
 
-    let [vW, vBackW, vNoonW, mid1, wrnW] = await Promise.all([
+    let [vW, nW, vBackW, vNoonW, mid1, wrnW] = await Promise.all([
       fetchJsonSafe(mkV(latestV.d, latestV.t, 1000)),
+      fetchJsonSafe(mkN(latestN.d, latestN.t), 4000),
       needBackup ? fetchJsonSafe(mkV(backupV.d, backupV.t, 500)) : Promise.resolve({ ok: false, json: null }),
       needNoon ? fetchJsonSafe(mkV(refNow, "1100", 400)) : Promise.resolve({ ok: false, json: null }),
       fetchMidPair(key, tmC[0].fc),
@@ -548,9 +547,18 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       if (b?.tmn !== null && b?.tmn !== undefined) return b.tmn;
       return b?.tmps?.length ? Math.round(Math.min(...b.tmps)) : fb;
     };
+    const nItems = extractItems(nW?.json);
+    const t1hItem = nItems.find((it) => it.category === "T1H");
+    const obsTemp = t1hItem && t1hItem.obsrValue !== undefined ? Number(t1hItem.obsrValue) : null;
+
     const resolveDayMax = (off, b, fb = "") => {
-      const baseMax = b?.tmx ?? (b?.tmps?.length ? Math.round(Math.max(...b.tmps)) : fb);
-      if (off === 0 && b?.tmps?.length && baseMax !== "") return Math.max(Number(baseMax), Math.round(Math.max(...b.tmps)));
+      let baseMax = b?.tmx ?? (b?.tmps?.length ? Math.round(Math.max(...b.tmps)) : fb);
+      if (off === 0 && b?.tmps?.length && baseMax !== "") {
+        baseMax = Math.max(Number(baseMax), Math.round(Math.max(...b.tmps)));
+      }
+      if (off === 0 && obsTemp !== null && !isNaN(obsTemp) && baseMax !== "") {
+        baseMax = Math.max(Number(baseMax), Math.round(obsTemp));
+      }
       return baseMax;
     };
     const resolvePmPop = (off, b, midIdx) => {
@@ -875,8 +883,10 @@ const HTML_APP = `<!DOCTYPE html>
         <div><label class="fld">오전 강수확률 (예: 0%, 30%, 보통, 조금, -)</label><input type="text" id="midAmPop" placeholder="예: 0% 또는 보통" oninput="saveDayOverrideFromForm()"></div>
         <div><label class="fld">오후 강수확률 (예: 30%, 60%, 보통, 조금, -)</label><input type="text" id="midPmPop" placeholder="예: 30% 또는 보통" oninput="saveDayOverrideFromForm()"></div>
       </div>
+      </div>
+      <div style="margin-top:8px;font-size:11px;color:#64748b;line-height:1.4;">※ 기상청 공공데이터 API 특성상 날씨누리 화면과 기온(±1℃) 및 아이콘에 미세한 차이가 있을 수 있으며, 필요 시 위 항목에서 즉시 보정할 수 있습니다.</div>
     </details>
-
+   
     <div class="row2" style="margin-top:8px; margin-bottom:8px;">
       <div><label class="fld">팔당댐 방류량 (㎡/s)</label><input type="text" id="inPaldang" placeholder="자동 연동" oninput="renderCanvas()"></div>
       <div><label class="fld">잠수교 통과높이 (m)</label><input type="text" id="inJamsu" placeholder="자동 변환" oninput="renderCanvas()"></div>
