@@ -145,7 +145,7 @@ async function fetchJsonSafe(url, timeoutMs = 8000) {
   }
 }
 
-async function fetchHrfcoPath(key, path, timeoutMs = 7500) {
+async function fetchHrfcoPath(key, path, timeoutMs = 3500) {
   const cleanKey = String(key || "").trim();
   const urls = [`https://api.hrfco.go.kr/${cleanKey}${path}`, `http://api.hrfco.go.kr/${cleanKey}${path}`];
   const tryOne = async (u) => {
@@ -157,14 +157,11 @@ async function fetchHrfcoPath(key, path, timeoutMs = 7500) {
   };
   try {
     return { ok: true, json: await Promise.any(urls.map(tryOne)), error: null };
-  } catch {
-    await sleep(300);
-    try {
-      return { ok: true, json: await tryOne(urls[0]), error: null };
-    } catch (e2) {
-      return { ok: false, json: null, error: e2?.name === "AbortError" ? "응답시간 초과" : String(e2?.message || "HRFCO 호출 실패") };
-    }
+  } catch (agg) {
+    const first = (agg?.errors || [agg])[0];
+    return { ok: false, json: null, error: first?.name === "AbortError" ? "응답시간 초과" : String(first?.message || "HRFCO 호출 실패") };
   }
+}
 }
 
 function extractItems(json) {
@@ -720,20 +717,23 @@ async function fetchHrfcoJamsugyoWl(rawKey, now, targetDate, isHist) {
   const key = rawKey.trim(), ref = floor10Min(targetDate.getTime() > now.getTime() ? now : targetDate), tStr = fmtYmdhm(ref);
   let lastErr = "HRFCO 응답 지연";
   try {
-    const r10 = await fetchHrfcoPath(key, `/waterlevel/list/10M/${JAMSUGYO_WL_CODE}/${fmtYmdhm(addMinutesUtc(ref, -120))}/${tStr}.json`, 4500);
+    const rangePath = `/waterlevel/list/10M/${JAMSUGYO_WL_CODE}/${fmtYmdhm(addMinutesUtc(ref, -120))}/${tStr}.json`;
+    const [r10, latest] = await Promise.all([
+      fetchHrfcoPath(key, rangePath, 3500),
+      !isHist ? fetchHrfcoPath(key, `/waterlevel/list/10M.json`, 3500) : Promise.resolve({ ok: false }),
+    ]);
+
     if (r10.ok) {
       const picked = pickClosestByYmdhm(r10.json?.content, tStr, "wl");
       if (picked) { const n = Number(String(picked.wl).trim()); if (!isNaN(n)) return { wl: n.toFixed(2), obsTime: formatObsTime(picked.ymdhm), error: null }; }
-    } else lastErr = r10.error;
+    } else if (r10.error) lastErr = r10.error;
 
-    if (!isHist) {
-      const latest = await fetchHrfcoPath(key, `/waterlevel/list/10M.json`, 4500);
-      if (latest.ok) {
-        const f = (latest.json?.content || []).find((d) => String(d.wlobscd) === JAMSUGYO_WL_CODE);
-        const n = f ? Number(String(f.wl ?? "").trim()) : NaN;
-        if (!isNaN(n)) return { wl: n.toFixed(2), obsTime: formatObsTime(f.ymdhm), error: null };
-      } else lastErr = latest.error;
-    }
+    if (!isHist && latest.ok) {
+      const f = (latest.json?.content || []).find((d) => String(d.wlobscd) === JAMSUGYO_WL_CODE);
+      const n = f ? Number(String(f.wl ?? "").trim()) : NaN;
+      if (!isNaN(n)) return { wl: n.toFixed(2), obsTime: formatObsTime(f.ymdhm), error: null };
+    } else if (!isHist && latest.error) lastErr = latest.error;
+
     return { wl: "", obsTime: "", error: lastErr };
   } catch (e) { return { wl: "", obsTime: "", error: String(e.message || e) }; }
 }
