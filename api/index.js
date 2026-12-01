@@ -1487,7 +1487,7 @@ async function handleShipApi(res, parsedUrl, keys) {
     const kmaKey = safeEncodeKey(keys.KMA_API_KEY);
     const hrfcoKey = String(keys.HRFCO_API_KEY || "").trim();
 
-    // 1. 팔당댐 방류량 조회 (당일 조회 지연/누락 대비 타임아웃 및 폴백 보강)
+   // 1. 팔당댐 방류량 조회 (당일 조회 지연/누락 대비 타임아웃 및 폴백 보강)
   const damRes = hrfcoKey
     ? await fetchHrfcoPath(hrfcoKey, `/dam/list/10M/${PALDANG_DAM_CODE}/${ymd}0000/${ymd}2350.json`, 9000)
     : { ok: false };
@@ -1495,7 +1495,9 @@ async function handleShipApi(res, parsedUrl, keys) {
   if (!damList.length && hrfcoKey) {
     const damLatest = await fetchHrfcoPath(hrfcoKey, `/dam/list/10M.json`, 9000);
     if (damLatest.ok && Array.isArray(damLatest.json?.content)) {
-      damList = damLatest.json.content.filter((d) => String(d.damcd || d.mngcd || "") === String(PALDANG_DAM_CODE));
+      damList = damLatest.json.content.filter(
+        (d) => String(d.obscd || d.damcd || d.mngcd || "").trim() === String(PALDANG_DAM_CODE)
+      );
     }
   }
 
