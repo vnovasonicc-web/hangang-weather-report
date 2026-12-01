@@ -38,13 +38,16 @@ module.exports = async function handler(req, res) {
   if (route === "logout" && method === "POST") return handleLogout(res, isHttps);
 
   if (secret && !isAuthorized(headersObj, secret)) {
-    if (route === "weather" || route === "hrfco" || route === "logo") return sendJson(res, 401, { error: "인증이 필요합니다." });
+    if (secret && !isAuthorized(headersObj, secret)) {
+    if (route === "weather" || route === "hrfco" || route === "logo" || route === "ship_api") return sendJson(res, 401, { error: "인증이 필요합니다." });
     return sendHtml(res, 200, LOGIN_HTML);
   }
 
   if (route === "weather") return handleWeatherApi(res, { KMA_API_KEY: process.env.KMA_API_KEY, KHOA_API_KEY: process.env.KHOA_API_KEY, targetTime });
   if (route === "hrfco") return handleHrfcoApi(res, { HRFCO_API_KEY: process.env.HRFCO_API_KEY, targetTime, fresh });
   if (route === "logo") return handleLogoProxy(res);
+  if (route === "ship_api") return handleShipApi(res, parsedUrl, { KMA_API_KEY: process.env.KMA_API_KEY, HRFCO_API_KEY: process.env.HRFCO_API_KEY });
+  if (route === "ship") return sendHtml(res, 200, HTML_SHIP);
 
   return sendHtml(res, 200, HTML_APP.replace("__AUTH_ENABLED__", secret ? "true" : "false"));
 };
@@ -1430,5 +1433,327 @@ function downloadJpg() { var a = document.createElement("a"); a.download = getFi
 
 initCctvUI(); initBaseTimeNow(); initMidDaySelector(); loadOfficialLogo(); renderCanvas(); loadOfficialData();
 <\/script>
+</body>
+</html>`;
+function degToDir16Ko(deg) {
+  const dirs = ["북", "북북동", "북동", "동북동", "동", "동남동", "남동", "남남동", "남", "남남서", "남서", "서남서", "서", "서북서", "북서", "북북서"];
+  const idx = Math.round(((Number(deg) % 360) / 22.5)) % 16;
+  return dirs[idx >= 0 ? idx : idx + 16] || "서";
+}
+
+function skyPtyToShipWeather(sky, pty) {
+  const p = Number(pty || 0);
+  const s = Number(sky || 1);
+  if (p === 2 || p === 6) return "비/눈";
+  if (p === 3 || p === 7) return "눈";
+  if (p === 1 || p === 4 || p === 5) return "비";
+  if (s === 4) return "흐림";
+  if (s === 3) return "구름많음";
+  return "맑음";
+}
+
+function formatShipVis(vsRaw) {
+  const v = Number(vsRaw);
+  if (isNaN(v) || vsRaw === "" || vsRaw === null) return "20이상";
+  const km = v >= 100 ? v / 100 : v;
+  return km >= 20 ? "20이상" : (Math.round(km * 10) / 10) + "km";
+}
+
+async function handleShipApi(res, parsedUrl, keys) {
+  try {
+    const dateStr = String(parsedUrl.searchParams.get("date") || "").trim();
+    const timesRaw = String(parsedUrl.searchParams.get("times") || "07:00,10:00").trim();
+    const times = timesRaw.split(",").map((t) => t.trim()).filter(Boolean);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      return sendJson(res, 400, { ok: false, error: "날짜 형식(YYYY-MM-DD)이 올바르지 않습니다." });
+    }
+
+    const ymd = dateStr.replace(/-/g, "");
+    const kstNow = getKstNow();
+    const todayYmd = fmtYmd(kstNow);
+    const yesterdayYmd = fmtYmd(addDaysUtc(kstNow, -1));
+    const isRecent = ymd === todayYmd || ymd === yesterdayYmd;
+
+    const kmaKey = safeEncodeKey(keys.KMA_API_KEY);
+    const hrfcoKey = safeEncodeKey(keys.HRFCO_API_KEY);
+
+    // 1. 팔당댐 방류량 조회 (한강홍수통제소 1018683)
+    const damUrl = `https://api.hrfco.go.kr/${hrfcoKey}/dam/list/10M/1018683/${ymd}0000/${ymd}2350.json`;
+    const damRes = await fetchJsonSafe(damUrl, 7000);
+    const damList = damRes.ok && Array.isArray(damRes.json?.content) ? damRes.json.content : [];
+
+    // 2. 기상청 데이터 조회 (최근 2일은 초단기실황+단기예보, 과거일은 ASOS 시간자료)
+    let asosList = [];
+    let ncstMap = {};
+    let fcstMap = {};
+
+    if (!isRecent) {
+      const asosUrl = `https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList?serviceKey=${kmaKey}&numOfRows=50&pageNo=1&dataType=JSON&dataCd=ASOS&dateCd=HR&startDt=${ymd}&startHh=00&endDt=${ymd}&endHh=23&stnIds=108`;
+      const asosRes = await fetchJsonSafe(asosUrl, 8000);
+      asosList = extractItems(asosRes.json);
+    } else {
+      const baseDt = ymd === todayYmd ? `${ymd}0200` : `${yesterdayYmd}2300`;
+      const vUrl = `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${kmaKey}&numOfRows=900&pageNo=1&dataType=JSON&base_date=${baseDt.slice(0, 8)}&base_time=${baseDt.slice(8)}&nx=60&ny=127`;
+      const vRes = await fetchJsonSafe(vUrl, 8000);
+      for (const it of extractItems(vRes.json)) {
+        if (it.fcstDate !== ymd) continue;
+        const hh = String(it.fcstTime).slice(0, 2);
+        if (!fcstMap[hh]) fcstMap[hh] = {};
+        fcstMap[hh][it.category] = it.fcstValue;
+      }
+
+      if (ymd === todayYmd) {
+        const curH = kstNow.getUTCHours();
+        const ncstPromises = [];
+        for (const t of times) {
+          const hhNum = Number(t.split(":")[0]);
+          if (hhNum <= curH) {
+            const hhStr = String(hhNum).padStart(2, "0");
+            const nUrl = `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?serviceKey=${kmaKey}&numOfRows=10&pageNo=1&dataType=JSON&base_date=${ymd}&base_time=${hhStr}00&nx=60&ny=127`;
+            ncstPromises.push(fetchJsonSafe(nUrl, 5000).then((r) => ({ hh: hhStr, items: extractItems(r.json) })));
+          }
+        }
+        const nResults = await Promise.all(ncstPromises);
+        for (const nr of nResults) {
+          if (nr.items.length) {
+            ncstMap[nr.hh] = {};
+            for (const it of nr.items) ncstMap[nr.hh][it.category] = it.obsrValue;
+          }
+        }
+      }
+    }
+
+    const rows = times.map((t) => {
+      const [hhRaw, mmRaw] = t.split(":");
+      const hh = String(Number(hhRaw || 0)).padStart(2, "0");
+      const mm = String(Math.floor(Number(mmRaw || 0) / 10) * 10).padStart(2, "0");
+      const targetDamKey = `${ymd}${hh}${mm}`;
+
+      // 팔당댐 방류량 매칭 (가장 가까운 시각)
+      let damVal = "-";
+      if (damList.length) {
+        let best = null, bestDiff = Infinity;
+        for (const d of damList) {
+          const dt = String(d.ymdhm || "").replace(/\D/g, "");
+          if (!dt) continue;
+          const diff = Math.abs(Number(dt) - Number(targetDamKey));
+          if (diff < bestDiff) { bestDiff = diff; best = d; }
+        }
+        if (best && best.tototf !== undefined && best.tototf !== null && best.tototf !== "") {
+          damVal = `${Math.round(Number(best.tototf))}톤/초`;
+        }
+      }
+
+      // 기상 매칭
+      let weather = "맑음", vis = "20이상", windDir = "-", windSpd = "-";
+
+      if (!isRecent && asosList.length) {
+        const targetAsos = `${dateStr} ${hh}:00`;
+        const row = asosList.find((a) => a.tm === targetAsos) || asosList.find((a) => String(a.tm || "").endsWith(` ${hh}:00`));
+        if (row) {
+          const rn = Number(row.rn || 0);
+          const dsnw = Number(row.dsnw || 0);
+          const dc10 = Number(row.dc10Tca || 0);
+          if (rn > 0 && dsnw > 0) weather = "비/눈";
+          else if (dsnw > 0) weather = "눈";
+          else if (rn > 0) weather = "비";
+          else if (dc10 >= 9) weather = "흐림";
+          else if (dc10 >= 6) weather = "구름많음";
+          else weather = "맑음";
+
+          vis = formatShipVis(row.vs);
+          if (row.wd !== "" && row.wd != null) windDir = degToDir16Ko(row.wd);
+          if (row.ws !== "" && row.ws != null) windSpd = Number(row.ws).toFixed(1);
+        }
+      } else {
+        const n = ncstMap[hh];
+        const f = fcstMap[hh] || fcstMap[String(Math.floor(Number(hh) / 3) * 3).padStart(2, "0")] || {};
+        if (n) {
+          weather = skyPtyToShipWeather(f.SKY, n.PTY);
+          if (n.VEC !== undefined) windDir = degToDir16Ko(n.VEC);
+          if (n.WSD !== undefined) windSpd = Number(n.WSD).toFixed(1);
+        } else if (f) {
+          weather = skyPtyToShipWeather(f.SKY, f.PTY);
+          if (f.VEC !== undefined) windDir = degToDir16Ko(f.VEC);
+          if (f.WSD !== undefined) windSpd = Number(f.WSD).toFixed(1);
+        }
+      }
+
+      return { time: `${hh}:${String(mmRaw || "00").padStart(2, "0")}`, weather, vis, windDir, windSpd, dam: damVal };
+    });
+
+    const dObj = new Date(`${dateStr}T00:00:00Z`);
+    const dow = DAYS_KO[dObj.getUTCDay()];
+    const [yy, mStr, dStr] = dateStr.split("-");
+    const dateLabel = `${yy}년 ${Number(mStr)}월 ${Number(dStr)}일(${dow})`;
+
+    return sendJson(res, 200, { ok: true, dateLabel, rows });
+  } catch (err) {
+    return sendJson(res, 500, { ok: false, error: err?.message || "조회 중 오류가 발생했습니다." });
+  }
+}
+
+const HTML_SHIP = `<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>한강공원 입항신고서 기상상황 조회</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Malgun Gothic', -apple-system, sans-serif; background: #f1f5f9; color: #0f172a; }
+  .top { background: #102a43; color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .top h1 { margin: 0; font-size: 20px; }
+  .top p { margin: 4px 0 0; font-size: 12.5px; color: #cbd5e1; }
+  .nav-btn { background: #243b53; color: #fff; border: 1px solid #486581; border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: bold; cursor: pointer; text-decoration: none; }
+  .nav-btn:hover { background: #334e68; }
+  .wrap { max-width: 920px; margin: 20px auto; padding: 0 16px; display: flex; flex-direction: column; gap: 16px; }
+  .card { background: #fff; border-radius: 14px; padding: 20px; box-shadow: 0 2px 8px rgba(15,23,42,0.06); border: 1px solid #e2e8f0; }
+  .card-hd { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 8px; flex-wrap: wrap; }
+  .card-title { font-size: 16px; font-weight: bold; margin: 0; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 12px; color: #475569; font-weight: bold; }
+  input[type="date"], input[type="time"] { border: 1px solid #cbd5e1; border-radius: 8px; padding: 9px 11px; font-size: 14px; font-family: inherit; background: #fff; }
+  .time-box { display: flex; align-items: center; gap: 4px; }
+  .del-btn { border: 1px solid #fecaca; background: #fef2f2; color: #dc2626; border-radius: 6px; padding: 6px 8px; font-size: 12px; cursor: pointer; }
+  .btn { border: none; border-radius: 8px; padding: 10px 16px; font-size: 14px; font-weight: bold; cursor: pointer; font-family: inherit; }
+  .btn-sub { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; }
+  .btn-primary { background: #102a43; color: #fff; }
+  .btn-copy { background: #2563eb; color: #fff; font-size: 13px; padding: 8px 14px; }
+  .btn:disabled { opacity: 0.6; cursor: wait; }
+  .doc-line { font-size: 15px; font-weight: bold; margin: 6px 0; }
+  table.ship-tbl { width: 100%; border-collapse: collapse; margin-top: 8px; text-align: center; font-size: 14px; }
+  table.ship-tbl th, table.ship-tbl td { border: 1px solid #334155; padding: 10px 8px; }
+  table.ship-tbl th, table.ship-tbl td.side-hdr { background: #e2e8f0; font-weight: bold; }
+  .hint { font-size: 12px; color: #64748b; margin-top: 10px; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <h1>한강공원 입항신고서 기상상황 조회</h1>
+      <p>공식 공공데이터 자동 연동 · 제작: 미래한강본부 수상안전과 위성일 주무관</p>
+    </div>
+    <a class="nav-btn" href="/">📋 기상상황보고로 이동</a>
+  </div>
+
+  <div class="wrap">
+    <div class="card">
+      <div class="card-hd"><h2 class="card-title">1. 조회 일시 및 출항 시각 입력</h2></div>
+      <div class="controls" id="ctrlRow">
+        <div class="field">
+          <label>운항 일자</label>
+          <input type="date" id="shipDate" />
+        </div>
+        <div id="timeSlots" style="display:flex;flex-wrap:wrap;gap:10px;"></div>
+        <button type="button" class="btn btn-sub" onclick="addTimeSlot('14:00')">+ 항차 추가</button>
+        <button type="button" class="btn btn-primary" id="btnFetch" onclick="fetchShipWeather()">🔍 조회하기</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-hd">
+        <h2 class="card-title">2. 입항신고서 기상상황 출력 결과</h2>
+        <button type="button" class="btn btn-copy" onclick="copyHwpTable()">📋 한글 표 복사</button>
+      </div>
+      <div class="doc-line" id="outDateLine">□ 일시 : -</div>
+      <div class="doc-line">□ 기상상황</div>
+      <table class="ship-tbl" id="shipTable">
+        <thead>
+          <tr>
+            <th style="width:9%;">구분</th>
+            <th style="width:13%;">시간</th>
+            <th style="width:15%;">날씨</th>
+            <th style="width:15%;">시정</th>
+            <th style="width:15%;">풍향</th>
+            <th style="width:15%;">풍속(m/sec)</th>
+            <th style="width:18%;">팔당댐 방류량</th>
+          </tr>
+        </thead>
+        <tbody id="shipTbody">
+          <tr>
+            <td class="side-hdr" rowspan="2">기<br>상</td>
+            <td>07:00</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td>
+          </tr>
+          <tr>
+            <td>10:00</td><td>-</td><td>-</td><td>-</td><td>-</td><td>-</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="hint" id="statusMsg">※ 날짜와 항차별 시각을 입력한 뒤 [조회하기]를 누르세요. [한글 표 복사] 후 한글(HWP) 표 첫 칸('07:00' 위치)에 붙여넣기(Ctrl+V) 하시면 됩니다.</div>
+    </div>
+  </div>
+
+<script>
+  let lastRows = [];
+
+  function initShip() {
+    const now = new Date(Date.now() + 9 * 3600000);
+    document.getElementById("shipDate").value = now.toISOString().slice(0, 10);
+    addTimeSlot("07:00");
+    addTimeSlot("10:00");
+    fetchShipWeather();
+  }
+
+  function addTimeSlot(val) {
+    const wrap = document.getElementById("timeSlots");
+    const idx = wrap.children.length + 1;
+    const div = document.createElement("div");
+    div.className = "field";
+    div.innerHTML = '<label>' + idx + '항차 출항 시각</label><div class="time-box"><input type="time" value="' + (val || "14:00") + '" />' + (idx > 1 ? '<button type="button" class="del-btn" onclick="removeSlot(this)">✕</button>' : '') + '</div>';
+    wrap.appendChild(div);
+  }
+
+  function removeSlot(btn) {
+    btn.closest(".field").remove();
+    const labels = document.querySelectorAll("#timeSlots .field label");
+    labels.forEach((lb, i) => { lb.textContent = (i + 1) + "항차 출항 시각"; });
+  }
+
+  async function fetchShipWeather() {
+    const dateVal = document.getElementById("shipDate").value;
+    const times = Array.from(document.querySelectorAll("#timeSlots input[type='time']")).map(el => el.value).filter(Boolean);
+    if (!dateVal || !times.length) return alert("날짜와 출항 시각을 입력해 주세요.");
+
+    const btn = document.getElementById("btnFetch");
+    const msg = document.getElementById("statusMsg");
+    btn.disabled = true;
+    msg.textContent = "기상청 및 한강홍수통제소 데이터를 조회하고 있습니다...";
+
+    try {
+      const res = await fetch("/api/index?route=ship_api&date=" + encodeURIComponent(dateVal) + "&times=" + encodeURIComponent(times.join(",")));
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || "조회 실패");
+
+      document.getElementById("outDateLine").textContent = "□ 일시 : " + data.dateLabel;
+      lastRows = data.rows || [];
+      const tbody = document.getElementById("shipTbody");
+      tbody.innerHTML = lastRows.map((r, i) => {
+        const firstCol = i === 0 ? '<td class="side-hdr" rowspan="' + lastRows.length + '">기<br>상</td>' : '';
+        return '<tr>' + firstCol + '<td>' + r.time + '</td><td>' + r.weather + '</td><td>' + r.vis + '</td><td>' + r.windDir + '</td><td>' + r.windSpd + '</td><td>' + r.dam + '</td></tr>';
+      }).join("");
+      msg.textContent = "조회 완료! [한글 표 복사]를 누른 뒤 한글(HWP) 입항신고서 기상상황 첫 데이터 칸('07:00' 칸)을 선택하고 Ctrl+V 하세요.";
+    } catch (e) {
+      msg.textContent = "오류: " + e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function copyHwpTable() {
+    if (!lastRows.length) return alert("먼저 [조회하기]를 눌러 데이터를 불러와 주세요.");
+    const tsv = lastRows.map(r => [r.time, r.weather, r.vis, r.windDir, r.windSpd, r.dam].join("\\t")).join("\\n");
+    try {
+      await navigator.clipboard.writeText(tsv);
+      alert("복사되었습니다!\\n한글(HWP) 입항신고서 기상상황 표의 첫 시간 칸(예: 07:00 칸)을 클릭한 뒤 Ctrl+V를 누르세요.");
+    } catch (e) {
+      alert("클립보드 복사 권한이 차단되어 있습니다. 표를 직접 드래그해 복사해 주세요.");
+    }
+  }
+
+  initShip();
+</script>
 </body>
 </html>`;
