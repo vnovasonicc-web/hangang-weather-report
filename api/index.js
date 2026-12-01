@@ -767,6 +767,7 @@ const HTML_APP = `<!DOCTYPE html>
   .head-btns { display:flex; gap:6px; align-items:center; }
   .btn-refresh { background:rgba(255,255,255,0.16); color:#fff; border:1px solid rgba(255,255,255,0.3); border-radius:8px; padding:7px 10px; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap; }
   .btn-refresh:disabled { opacity:0.65; cursor:wait; }
+  .btn-ship { background: #1e64c8; color: #fff; border: 1px solid #60a5fa; border-radius: 8px; padding: 7px 10px; font-size: 12px; font-weight: 800; cursor: pointer; text-decoration: none; white-space: nowrap; display: inline-flex; align-items: center; }
   main { max-width:760px; margin:0 auto; padding:12px; display:flex; flex-direction:column; gap:12px; }
   .card { background:var(--card); border-radius:14px; padding:14px; border:1px solid #e2e8f0; box-shadow:0 2px 6px rgba(15,23,42,0.04); }
   .card-title { font-size:14px; font-weight:800; color:var(--navy); margin:0 0 10px 0; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
@@ -826,6 +827,7 @@ const HTML_APP = `<!DOCTYPE html>
 <header>
   <div><h1>한강공원 기상상황보고</h1><small>공식 공공데이터 자동 연동 · 제작: 미래한강본부 수상안전과 위성일 주무관</small></div>
   <div class="head-btns">
+    <a class="btn-ship" href="/?route=ship">🚢 입항신고서</a>
     <button id="btnRefresh" class="btn-refresh" onclick="loadOfficialData()">🔄 불러오기</button>
     <button id="btnLogout" class="btn-refresh" style="display:none;" onclick="doLogout()">🔒 로그아웃</button>
   </div>
