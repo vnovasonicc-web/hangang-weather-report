@@ -38,7 +38,6 @@ module.exports = async function handler(req, res) {
   if (route === "logout" && method === "POST") return handleLogout(res, isHttps);
 
   if (secret && !isAuthorized(headersObj, secret)) {
-    if (secret && !isAuthorized(headersObj, secret)) {
     if (route === "weather" || route === "hrfco" || route === "logo" || route === "ship_api") return sendJson(res, 401, { error: "인증이 필요합니다." });
     return sendHtml(res, 200, LOGIN_HTML);
   }
@@ -1476,14 +1475,13 @@ async function handleShipApi(res, parsedUrl, keys) {
     const isRecent = ymd === todayYmd || ymd === yesterdayYmd;
 
     const kmaKey = safeEncodeKey(keys.KMA_API_KEY);
-    const hrfcoKey = safeEncodeKey(keys.HRFCO_API_KEY);
+    const hrfcoKey = String(keys.HRFCO_API_KEY || "").trim();
 
-    // 1. 팔당댐 방류량 조회 (한강홍수통제소 1018683)
-    const damUrl = `https://api.hrfco.go.kr/${hrfcoKey}/dam/list/10M/1018683/${ymd}0000/${ymd}2350.json`;
-    const damRes = await fetchJsonSafe(damUrl, 7000);
+    // 1. 팔당댐 방류량 조회
+    const damRes = hrfcoKey ? await fetchHrfcoPath(hrfcoKey, `/dam/list/10M/${PALDANG_DAM_CODE}/${ymd}0000/${ymd}2350.json`, 6000) : { ok: false };
     const damList = damRes.ok && Array.isArray(damRes.json?.content) ? damRes.json.content : [];
 
-    // 2. 기상청 데이터 조회 (최근 2일은 초단기실황+단기예보, 과거일은 ASOS 시간자료)
+    // 2. 기상청 데이터 조회
     let asosList = [];
     let ncstMap = {};
     let fcstMap = {};
@@ -1530,22 +1528,14 @@ async function handleShipApi(res, parsedUrl, keys) {
       const mm = String(Math.floor(Number(mmRaw || 0) / 10) * 10).padStart(2, "0");
       const targetDamKey = `${ymd}${hh}${mm}`;
 
-      // 팔당댐 방류량 매칭 (가장 가까운 시각)
       let damVal = "-";
       if (damList.length) {
-        let best = null, bestDiff = Infinity;
-        for (const d of damList) {
-          const dt = String(d.ymdhm || "").replace(/\D/g, "");
-          if (!dt) continue;
-          const diff = Math.abs(Number(dt) - Number(targetDamKey));
-          if (diff < bestDiff) { bestDiff = diff; best = d; }
-        }
-        if (best && best.tototf !== undefined && best.tototf !== null && best.tototf !== "") {
-          damVal = `${Math.round(Number(best.tototf))}톤/초`;
+        const picked = pickClosestByYmdhm(damList, targetDamKey, "tototf");
+        if (picked && picked.tototf !== undefined && picked.tototf !== null && picked.tototf !== "") {
+          damVal = `${Math.round(Number(picked.tototf))}톤/초`;
         }
       }
 
-      // 기상 매칭
       let weather = "맑음", vis = "20이상", windDir = "-", windSpd = "-";
 
       if (!isRecent && asosList.length) {
@@ -1754,6 +1744,6 @@ const HTML_SHIP = `<!doctype html>
   }
 
   initShip();
-</script>
+<\/script>
 </body>
 </html>`;
