@@ -549,84 +549,84 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     else { const wi = extractItems(wrnW.json); if (wi.length) warningText = parseSeoulWarnings(wi[0].t6); }
 
     const resolveDayMin = (off, b, fb = "") => {
-      if (off === 0 && targetHour >= 1200 && b?.remTmps?.length) return Math.round(Math.min(...b.remTmps));
-      if (b?.tmn !== null && b?.tmn !== undefined) return b.tmn;
-      return b?.tmps?.length ? Math.round(Math.min(...b.tmps)) : fb;
-    };
-    const nItems = extractItems(nW?.json);
-    const t1hItem = nItems.find((it) => it.category === "T1H");
-    const obsTemp = t1hItem && t1hItem.obsrValue !== undefined ? Number(t1hItem.obsrValue) : null;
+  if (b?.tmn !== null && b?.tmn !== undefined) return b.tmn;
+  return b?.tmps?.length ? Math.round(Math.min(...b.tmps)) : fb;
+};
 
-    const resolveDayMax = (off, b, fb = "") => {
-      let baseMax = b?.tmx ?? (b?.tmps?.length ? Math.round(Math.max(...b.tmps)) : fb);
-      if (off === 0 && b?.tmps?.length && baseMax !== "") {
-        baseMax = Math.max(Number(baseMax), Math.round(Math.max(...b.tmps)));
-      }
-      if (off === 0 && obsTemp !== null && !isNaN(obsTemp) && baseMax !== "") {
-        baseMax = Math.max(Number(baseMax), Math.round(obsTemp));
-      }
-      return baseMax;
-    };
-    const resolvePmPop = (off, b, midIdx) => {
-      const src = b?.pmPop?.length ? b.pmPop : (b?.pmPop12 || []);
-      if (off === 1 && src.length) return Math.round((src.reduce((a, c) => a + Number(c || 0), 0) / src.length) / 10) * 10;
-      let val = src.length ? Math.max(...src) : (landItem?.[`rnSt${midIdx}Pm`] ?? 0);
-      if (off >= 3 && Number(val) === 0 && landItem?.[`rnSt${midIdx}Pm`] != null) val = Number(landItem[`rnSt${midIdx}Pm`]);
-      return val;
-    };
+const nItems = extractItems(nW?.json);
+const t1hItem = nItems.find((it) => it.category === "T1H");
+const obsTemp = t1hItem && t1hItem.obsrValue !== undefined ? Number(t1hItem.obsrValue) : null;
 
-    const shortTerm = ["오늘", "내일", "모레"].map((lbl, off) => {
-      const dt = addDaysUtc(targetDate, off), b = byDate[fmtYmd(dt)] || {};
-      const vec = b.vecs?.length ? b.vecs[Math.floor(b.vecs.length / 2)] : 270;
-      const wsd = b.wsds?.length ? Math.max(1, Math.round(b.wsds.reduce((a, c) => a + c, 0) / b.wsds.length)) : 1;
-      return {
-        label: `${lbl} (${DAYS_KO[dt.getUTCDay()]})`,
-        min: resolveDayMin(off, b, ""),
-        max: resolveDayMax(off, b, ""),
-        wind: `${degToDirKo(vec)} / ${wsd < 4 ? "약" : wsd < 9 ? "약간 강" : "강"}`,
-        warning: off === 0 ? warningText : "없음",
-      };
+const resolveDayMax = (off, b, fb = "") => {
+  let baseMax = b?.tmx ?? (b?.tmps?.length ? Math.round(Math.max(...b.tmps)) : fb);
+  if (off === 0 && b?.tmps?.length && baseMax !== "") {
+    baseMax = Math.max(Number(baseMax), Math.round(Math.max(...b.tmps)));
+  }
+  if (off === 0 && obsTemp !== null && !isNaN(obsTemp) && baseMax !== "") {
+    baseMax = Math.max(Number(baseMax), Math.round(obsTemp));
+  }
+  return baseMax;
+};
+
+const resolvePmPop = (off, b, midIdx) => {
+  const src = b?.pmPop?.length ? b.pmPop : (b?.pmPop12 || []);
+  if (src.length) return Math.max(...src);
+  if (off >= 3 && landItem?.[`rnSt${midIdx}Pm`] != null) return Number(landItem[`rnSt${midIdx}Pm`]);
+  return 0;
+};
+
+const shortTerm = ["오늘", "내일", "모레"].map((lbl, off) => {
+  const dt = addDaysUtc(targetDate, off), b = byDate[fmtYmd(dt)] || {};
+  const vec = b.vecs?.length ? b.vecs[Math.floor(b.vecs.length / 2)] : 270;
+  const wsd = b.wsds?.length ? Math.max(1, Math.round(b.wsds.reduce((a, c) => a + c, 0) / b.wsds.length)) : 1;
+  return {
+    label: `${lbl} (${DAYS_KO[dt.getUTCDay()]})`,
+    min: resolveDayMin(off, b, ""),
+    max: resolveDayMax(off, b, ""),
+    wind: `${degToDirKo(vec)} / ${wsd < 4 ? "약" : wsd < 9 ? "약간 강" : "강"}`,
+    warning: off === 0 ? warningText : "없음",
+  };
+});
+
+const midTerm = [];
+for (let off = 0; off < MID_DAYS_COUNT; off++) {
+  const dt = addDaysUtc(targetDate, off), dow = DAYS_KO[dt.getUTCDay()], dayNum = dt.getUTCDate();
+  const subLabel = off === 0 ? "오늘" : off === 1 ? "내일" : off === 2 ? "모레" : `${dow}`;
+  const dateTitle = off <= 2 ? `${dayNum}일(${dow})` : `${dayNum}일`;
+  const b = byDate[fmtYmd(dt)];
+  const hasShortAm = b && (b.amSky.length > 0 || b.amPty.length > 0 || (off > 0 && b.amPop.length > 0));
+  const hasShortPm = b && (b.pmSky.length > 0 || b.pmPty.length > 0 || (off > 0 && (b.pmPop.length > 0 || b.pmPop12.length > 0)));
+  const hasShortAny = b && (b.tmn !== null || b.tmx !== null || b.tmps.length >= 2 || hasShortAm || hasShortPm);
+  const midIdx = Math.min(10, Math.max(3, diffUtcDays(dt, usedTm)));
+
+  if (hasShortAny && off <= 4 && (hasShortAm || hasShortPm)) {
+    let amIcon = hasShortAm ? skyPtyToIcon(b.amSky, b.amPty) : (off === 0 ? "none" : wfTextToIcon(landItem?.[`wf${midIdx}Am`] || landItem?.[`wf${midIdx}`] || "구름많음"));
+    const pmIcon = hasShortPm ? skyPtyToIcon(b.pmSky, b.pmPty) : wfTextToIcon(landItem?.[`wf${midIdx}Pm`] || landItem?.[`wf${midIdx}`] || "구름많음");
+    if (amIcon === "rain" && pmIcon === "sun") amIcon = "rain_sun";
+    midTerm.push({
+      dateTitle, subLabel, dow, amIcon, pmIcon,
+      min: resolveDayMin(off, b, taItem?.[`taMin${midIdx}`] ?? ""),
+      max: resolveDayMax(off, b, taItem?.[`taMax${midIdx}`] ?? ""),
+      amPop: hasShortAm ? (b.amPop.length ? Math.max(...b.amPop) : 0) : (off === 0 ? "-" : (landItem?.[`rnSt${midIdx}Am`] ?? 0)),
+      pmPop: hasShortPm ? resolvePmPop(off, b, midIdx) : (landItem?.[`rnSt${midIdx}Pm`] ?? 0),
     });
-
-    const midTerm = [];
-    for (let off = 0; off < MID_DAYS_COUNT; off++) {
-      const dt = addDaysUtc(targetDate, off), dow = DAYS_KO[dt.getUTCDay()], dayNum = dt.getUTCDate();
-      const subLabel = off === 0 ? "오늘" : off === 1 ? "내일" : off === 2 ? "모레" : `(${dow})`;
-      const dateTitle = off <= 2 ? `${dayNum}일(${dow})` : `${dayNum}일`;
-      const b = byDate[fmtYmd(dt)];
-      const hasShortAm = b && (b.amSky.length > 0 || b.amPty.length > 0 || (off > 0 && b.amPop.length > 0));
-      const hasShortPm = b && (b.pmSky.length > 0 || b.pmPty.length > 0 || (off > 0 && (b.pmPop.length > 0 || b.pmPop12.length > 0)));
-      const hasShortAny = b && (b.tmn !== null || b.tmx !== null || b.tmps.length >= 2 || hasShortAm || hasShortPm);
-      const midIdx = Math.min(10, Math.max(3, diffUtcDays(dt, usedTm)));
-
-      if (hasShortAny && off <= 3 && (hasShortAm || hasShortPm)) {
-        let amIcon = hasShortAm ? skyPtyToIcon(b.amSky, b.amPty) : (off === 0 ? "none" : wfTextToIcon(landItem?.[`wf${midIdx}Am`] || landItem?.[`wf${midIdx}`] || "구름많음"));
-        const pmIcon = hasShortPm ? skyPtyToIcon(b.pmSky, b.pmPty) : wfTextToIcon(landItem?.[`wf${midIdx}Pm`] || landItem?.[`wf${midIdx}`] || "구름많음");
-        if (amIcon === "rain" && pmIcon === "sun") amIcon = "rain_sun";
-        midTerm.push({
-          dateTitle, subLabel, dow, amIcon, pmIcon,
-          min: resolveDayMin(off, b, taItem?.[`taMin${midIdx}`] ?? ""),
-          max: resolveDayMax(off, b, taItem?.[`taMax${midIdx}`] ?? ""),
-          amPop: hasShortAm ? (b.amPop.length ? Math.max(...b.amPop) : 0) : (off === 0 ? "-" : (landItem?.[`rnSt${midIdx}Am`] ?? 0)),
-          pmPop: hasShortPm ? resolvePmPop(off, b, midIdx) : (landItem?.[`rnSt${midIdx}Pm`] ?? 0),
-        });
-      } else {
-        const wfAm = landItem?.[`wf${midIdx}Am`] || landItem?.[`wf${midIdx}`] || "구름많음";
-        const wfPm = landItem?.[`wf${midIdx}Pm`] || landItem?.[`wf${midIdx}`] || wfAm;
-        const rawMin = taItem?.[`taMin${midIdx}`], rawMax = taItem?.[`taMax${midIdx}`];
-        const midMin = (rawMin !== undefined && rawMin !== null && rawMin !== "") ? Math.round(Number(rawMin)) : "";
-        const midMax = (rawMax !== undefined && rawMax !== null && rawMax !== "") ? Math.round(Number(rawMax)) : "";
-        midTerm.push({
-          dateTitle, subLabel, dow,
-          amIcon: wfTextToIcon(wfAm),
-          pmIcon: wfTextToIcon(wfPm),
-          min: midMin !== "" ? midMin : (b?.tmn ?? (hasShortAny && b.tmps?.length ? Math.round(Math.min(...b.tmps)) : "")),
-          max: midMax !== "" ? midMax : (b?.tmx ?? (hasShortAny && b.tmps?.length ? Math.round(Math.max(...b.tmps)) : "")),
-          amPop: popToMidLabel(landItem?.[`rnSt${midIdx}Am`] ?? landItem?.[`rnSt${midIdx}`] ?? 0),
-          pmPop: popToMidLabel(landItem?.[`rnSt${midIdx}Pm`] ?? landItem?.[`rnSt${midIdx}`] ?? 0),
-        });
-      }
-    }
+  } else {
+    const wfAm = landItem?.[`wf${midIdx}Am`] || landItem?.[`wf${midIdx}`] || "구름많음";
+    const wfPm = landItem?.[`wf${midIdx}Pm`] || landItem?.[`wf${midIdx}`] || wfAm;
+    const rawMin = taItem?.[`taMin${midIdx}`], rawMax = taItem?.[`taMax${midIdx}`];
+    const midMin = (rawMin !== undefined && rawMin !== null && rawMin !== "") ? Math.round(Number(rawMin)) : "";
+    const midMax = (rawMax !== undefined && rawMax !== null && rawMax !== "") ? Math.round(Number(rawMax)) : "";
+    midTerm.push({
+      dateTitle, subLabel, dow,
+      amIcon: wfTextToIcon(wfAm),
+      pmIcon: wfTextToIcon(wfPm),
+      min: midMin !== "" ? midMin : (b?.tmn ?? (hasShortAny && b.tmps.length ? Math.round(Math.min(...b.tmps)) : "")),
+      max: midMax !== "" ? midMax : (b?.tmx ?? (hasShortAny && b.tmps.length ? Math.round(Math.max(...b.tmps)) : "")),
+      amPop: popToMidLabel(landItem?.[`rnSt${midIdx}Am`] ?? landItem?.[`rnSt${midIdx}`] ?? 0),
+      pmPop: popToMidLabel(landItem?.[`rnSt${midIdx}Pm`] ?? landItem?.[`rnSt${midIdx}`] ?? 0),
+    });
+  }
+}
     return { ok: true, shortTerm, midTerm, midWarning: (!taItem || !landItem) ? `중기예보 미수신 (${midErr || "응답없음"})` : null, wrnError };
   } catch (e) {
     return { ok: false, reason: "통신오류", detail: String(e.message || e) };
