@@ -761,13 +761,14 @@ const HTML_APP = `<!DOCTYPE html>
   :root { --navy:#0b2d52; --blue:#1e64c8; --bg:#f1f5f9; --card:#fff; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Malgun Gothic","Apple SD Gothic Neo",sans-serif; background:var(--bg); color:#0f172a; padding-bottom:90px; }
-  header { background:var(--navy); color:#fff; padding:14px 16px; position:sticky; top:0; z-index:20; display:flex; justify-content:space-between; align-items:center; gap:8px; }
-  header h1 { margin:0; font-size:17px; font-weight:800; letter-spacing:-0.3px; }
-  header small { display:block; font-size:11px; color:#cbd5e1; margin-top:2px; }
-  .head-btns { display:flex; gap:6px; align-items:center; }
-  .btn-refresh { background:rgba(255,255,255,0.16); color:#fff; border:1px solid rgba(255,255,255,0.3); border-radius:8px; padding:7px 10px; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap; }
+ header { background:var(--navy); color:#fff; padding:12px 14px; position:sticky; top:0; z-index:20; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  header > div:first-child { min-width:0; flex:1; }
+  header h1 { margin:0; font-size:15.5px; font-weight:800; letter-spacing:-0.4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  header small { display:block; font-size:10.5px; color:#cbd5e1; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .head-btns { display:flex; gap:5px; align-items:center; flex-shrink:0; }
+  .btn-ship { background:#1e64c8; color:#fff; border:1px solid #60a5fa; border-radius:8px; padding:6px 8px; font-size:11.5px; font-weight:800; cursor:pointer; text-decoration:none; white-space:nowrap; display:inline-flex; align-items:center; }
+  .btn-refresh { background:rgba(255,255,255,0.16); color:#fff; border:1px solid rgba(255,255,255,0.3); border-radius:8px; padding:6px 8px; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap; }
   .btn-refresh:disabled { opacity:0.65; cursor:wait; }
-  .btn-ship { background: #1e64c8; color: #fff; border: 1px solid #60a5fa; border-radius: 8px; padding: 7px 10px; font-size: 12px; font-weight: 800; cursor: pointer; text-decoration: none; white-space: nowrap; display: inline-flex; align-items: center; }
   main { max-width:760px; margin:0 auto; padding:12px; display:flex; flex-direction:column; gap:12px; }
   .card { background:var(--card); border-radius:14px; padding:14px; border:1px solid #e2e8f0; box-shadow:0 2px 6px rgba(15,23,42,0.04); }
   .card-title { font-size:14px; font-weight:800; color:var(--navy); margin:0 0 10px 0; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
@@ -825,10 +826,13 @@ const HTML_APP = `<!DOCTYPE html>
 </head>
 <body>
 <header>
-  <div><h1>한강공원 기상상황보고</h1><small>공식 공공데이터 자동 연동 · 제작: 미래한강본부 수상안전과 위성일 주무관</small></div>
+  <div>
+    <h1>한강공원 기상상황보고</h1>
+    <small>공식 공공데이터 자동 연동</small>
+  </div>
   <div class="head-btns">
-    <a class="btn-ship" href="/?route=ship">🚢 입항신고서</a>
-    <button id="btnRefresh" class="btn-refresh" onclick="loadOfficialData()">🔄 불러오기</button>
+    <a class="btn-ship" href="/?route=ship">🚢 입항신고</a>
+    <button id="btnRefresh" class="btn-refresh" onclick="loadOfficialData()">🔄 새로고침</button>
     <button id="btnLogout" class="btn-refresh" style="display:none;" onclick="doLogout()">🔒 로그아웃</button>
   </div>
 </header>
@@ -1591,44 +1595,47 @@ const HTML_SHIP = `<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>한강공원 입항신고서 기상상황 조회</title>
+<title>입항신고서 기상상황 조회</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: 'Malgun Gothic', -apple-system, sans-serif; background: #f1f5f9; color: #0f172a; }
-  .top { background: #102a43; color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .top h1 { margin: 0; font-size: 20px; }
-  .top p { margin: 4px 0 0; font-size: 12.5px; color: #cbd5e1; }
-  .nav-btn { background: #243b53; color: #fff; border: 1px solid #486581; border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: bold; cursor: pointer; text-decoration: none; }
+  body { margin: 0; font-family: 'Malgun Gothic', -apple-system, sans-serif; background: #f1f5f9; color: #0f172a; padding-bottom: 24px; }
+  .top { background: #102a43; color: #fff; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; position: sticky; top: 0; z-index: 20; }
+  .top-left { min-width: 0; flex: 1; }
+  .top h1 { margin: 0; font-size: 16px; font-weight: 800; letter-spacing: -0.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top p { margin: 2px 0 0; font-size: 11px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-btn { background: #243b53; color: #fff; border: 1px solid #60a5fa; border-radius: 8px; padding: 7px 11px; font-size: 12px; font-weight: 800; cursor: pointer; text-decoration: none; white-space: nowrap; flex-shrink: 0; }
   .nav-btn:hover { background: #334e68; }
-  .wrap { max-width: 920px; margin: 20px auto; padding: 0 16px; display: flex; flex-direction: column; gap: 16px; }
-  .card { background: #fff; border-radius: 14px; padding: 20px; box-shadow: 0 2px 8px rgba(15,23,42,0.06); border: 1px solid #e2e8f0; }
-  .card-hd { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 8px; flex-wrap: wrap; }
-  .card-title { font-size: 16px; font-weight: bold; margin: 0; }
+  .wrap { max-width: 920px; margin: 14px auto; padding: 0 12px; display: flex; flex-direction: column; gap: 12px; }
+  .card { background: #fff; border-radius: 14px; padding: 16px; box-shadow: 0 2px 8px rgba(15,23,42,0.05); border: 1px solid #e2e8f0; }
+  .card-hd { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; flex-wrap: wrap; }
+  .card-title { font-size: 15px; font-weight: 800; color: #102a43; margin: 0; }
   .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
   .field { display: flex; flex-direction: column; gap: 5px; }
-  .field label { font-size: 12px; color: #475569; font-weight: bold; }
-  input[type="date"], input[type="time"] { border: 1px solid #cbd5e1; border-radius: 8px; padding: 9px 11px; font-size: 14px; font-family: inherit; background: #fff; }
+  .field label { font-size: 12px; color: #475569; font-weight: 700; }
+  input[type="date"], input[type="time"] { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; font-size: 13.5px; font-family: inherit; background: #fff; }
   .time-box { display: flex; align-items: center; gap: 4px; }
   .del-btn { border: 1px solid #fecaca; background: #fef2f2; color: #dc2626; border-radius: 6px; padding: 6px 8px; font-size: 12px; cursor: pointer; }
-  .btn { border: none; border-radius: 8px; padding: 10px 16px; font-size: 14px; font-weight: bold; cursor: pointer; font-family: inherit; }
+  .btn { border: none; border-radius: 8px; padding: 9px 14px; font-size: 13.5px; font-weight: 800; cursor: pointer; font-family: inherit; }
   .btn-sub { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; }
   .btn-primary { background: #102a43; color: #fff; }
-  .btn-copy { background: #2563eb; color: #fff; font-size: 13px; padding: 8px 14px; }
+  .btn-copy { background: #2563eb; color: #fff; font-size: 12.5px; padding: 7px 12px; }
   .btn:disabled { opacity: 0.6; cursor: wait; }
-  .doc-line { font-size: 15px; font-weight: bold; margin: 6px 0; }
-  table.ship-tbl { width: 100%; border-collapse: collapse; margin-top: 8px; text-align: center; font-size: 14px; }
-  table.ship-tbl th, table.ship-tbl td { border: 1px solid #334155; padding: 10px 8px; }
-  table.ship-tbl th, table.ship-tbl td.side-hdr { background: #e2e8f0; font-weight: bold; }
-  .hint { font-size: 12px; color: #64748b; margin-top: 10px; }
+  .doc-line { font-size: 14.5px; font-weight: 800; margin: 4px 0; }
+  table.ship-tbl { width: 100%; border-collapse: collapse; margin-top: 8px; text-align: center; font-size: 13px; word-break: keep-all; }
+  table.ship-tbl th, table.ship-tbl td { border: 1px solid #334155; padding: 9px 5px; line-height: 1.3; }
+  table.ship-tbl th, table.ship-tbl td.side-hdr { background: #e2e8f0; font-weight: 800; }
+  .hint { font-size: 11.5px; color: #64748b; margin-top: 10px; line-height: 1.45; }
+  .credit-footer { text-align: center; font-size: 12px; color: #475569; padding: 10px 8px; background: #fff; border-radius: 12px; border: 1px solid #e2e8f0; font-weight: 700; }
+  .credit-footer span { color: #102a43; }
 </style>
 </head>
 <body>
   <div class="top">
-    <div>
-      <h1>한강공원 입항신고서 기상상황 조회</h1>
-      <p>공식 공공데이터 자동 연동 · 제작: 미래한강본부 수상안전과 위성일 주무관</p>
+    <div class="top-left">
+      <h1>입항신고서 기상상황 조회</h1>
+      <p>공식 공공데이터 자동 연동</p>
     </div>
-    <a class="nav-btn" href="/">📋 기상상황보고로 이동</a>
+    <a class="nav-btn" href="/">📋 기상상황보고</a>
   </div>
 
   <div class="wrap">
@@ -1657,11 +1664,11 @@ const HTML_SHIP = `<!doctype html>
           <tr>
             <th style="width:9%;">구분</th>
             <th style="width:13%;">시간</th>
-            <th style="width:15%;">날씨</th>
-            <th style="width:15%;">시정</th>
+            <th style="width:13%;">날씨</th>
+            <th style="width:14%;">시정</th>
             <th style="width:15%;">풍향</th>
-            <th style="width:15%;">풍속(m/sec)</th>
-            <th style="width:18%;">팔당댐 방류량</th>
+            <th style="width:17%;">풍속<br>(m/sec)</th>
+            <th style="width:19%;">팔당댐<br>방류량</th>
           </tr>
         </thead>
         <tbody id="shipTbody">
@@ -1676,6 +1683,8 @@ const HTML_SHIP = `<!doctype html>
       </table>
       <div class="hint" id="statusMsg">※ 날짜와 항차별 시각을 입력한 뒤 [조회하기]를 누르세요. [한글 표 복사] 후 한글(HWP) 표 첫 칸('07:00' 위치)에 붙여넣기(Ctrl+V) 하시면 됩니다.</div>
     </div>
+
+    <div class="credit-footer">제작 · 운영 : <span>미래한강본부 수상안전과 위성일 주무관</span></div>
   </div>
 
 <script>
