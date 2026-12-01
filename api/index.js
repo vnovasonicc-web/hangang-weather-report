@@ -1508,13 +1508,16 @@ async function handleShipApi(res, parsedUrl, keys) {
   let cityObsMap = {};
 
   const fetchCityObsSeoul = async (yyyy, mm, dd, hhStr) => {
-    const tmParam = encodeURIComponent(`${yyyy}.${Number(mm)}.${Number(dd)}.${hhStr}:00`);
-    const url = `https://www.weather.go.kr/w/weather/land/city-obs.do?auto_man=m&stn=0&dtm=-3&type=t99&reg=109&tm=${tmParam}`;
+    const mm2 = String(mm).padStart(2, "0");
+    const dd2 = String(dd).padStart(2, "0");
+    const tmParam = `${yyyy}.${mm2}.${dd2}.${hhStr}%3A00`;
+    const url = `https://www.weather.go.kr/w/weather/land/city-obs.do?auto_man=m&stn=0&type=t99&reg=109&tm=${tmParam}`;
     try {
       const res = await fetchWithTimeout(url, {
         headers: {
           "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
           "Accept-Language": "ko-KR,ko;q=0.9",
+          "Cache-Control": "no-cache",
         },
       }, 6000);
       if (!res.ok) return null;
