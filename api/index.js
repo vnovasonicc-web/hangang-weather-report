@@ -1314,15 +1314,17 @@ function renderCanvas() {
       min: (ov.min !== undefined && ov.min !== "") ? ov.min : baseIt.min, max: (ov.max !== undefined && ov.max !== "") ? ov.max : baseIt.max,
       amPop: (ov.amPop !== undefined && ov.amPop !== "") ? ov.amPop : baseIt.amPop, pmPop: (ov.pmPop !== undefined && ov.pmPop !== "") ? ov.pmPop : baseIt.pmPop,
     };
-    var cx = midX + lblW + d * colW, dayCol = it.dow === "일" ? "#dc2626" : it.dow === "토" ? "#2563eb" : "#111827";
+   var cx = midX + lblW + d * colW;
+    var dayCol = d === 0 ? "#2563eb" : (it.dow === "일" ? "#dc2626" : it.dow === "토" ? "#2563eb" : "#111827");
+    var subCol = d === 0 ? "#2563eb" : (it.dow === "일" ? "#dc2626" : it.dow === "토" ? "#2563eb" : "#64748b");
     if (d === 0) { ctx.fillStyle = "#e5e9f2"; ctx.fillRect(cx + 2, y + 4, colW - 4, mRows[0] - 6); ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1; ctx.strokeRect(cx + 2, y + 4, colW - 4, mRows[0] - 6); }
     else { ctx.fillStyle = "#f8fafc"; ctx.fillRect(cx + 1, y + 1, colW - 2, mRows[0] - 2); }
     drawTextCenter(ctx, it.dateTitle, cx, y + 6, colW, 20, "bold 13px 'Malgun Gothic', sans-serif", dayCol);
-    drawTextCenter(ctx, it.subLabel, cx, y + 26, colW, 17, "bold 11.5px 'Malgun Gothic', sans-serif", d === 0 ? "#dc2626" : "#64748b");
+    drawTextCenter(ctx, it.subLabel, cx, y + 26, colW, 17, "bold 11.5px 'Malgun Gothic', sans-serif", subCol);
 
     var y1 = y + mRows[0], y2 = y1 + mRows[1], y3 = y2 + mRows[2], y4 = y3 + mRows[3];
-    drawTextCenter(ctx, "오전", cx, y1, colW / 2, mRows[1], "bold 11.5px 'Malgun Gothic', sans-serif", "#475569");
-    drawTextCenter(ctx, "오후", cx + colW / 2, y1, colW / 2, mRows[1], "bold 11.5px 'Malgun Gothic', sans-serif", "#475569");
+    drawTextCenter(ctx, "오전", cx, y1, colW / 2, mRows[1], "11.5px 'Malgun Gothic', sans-serif", "#475569");
+    drawTextCenter(ctx, "오후", cx + colW / 2, y1, colW / 2, mRows[1], "11.5px 'Malgun Gothic', sans-serif", "#475569");
     drawWeatherIcon(ctx, it.amIcon, cx + colW * 0.25, y2 + mRows[2] * 0.5, 27);
     drawWeatherIcon(ctx, it.pmIcon, cx + colW * 0.75, y2 + mRows[2] * 0.5, 27);
 
@@ -1332,8 +1334,8 @@ function renderCanvas() {
     drawTextCenter(ctx, (showMax !== "" && showMax != null) ? (String(showMax).indexOf("℃") >= 0 ? showMax : showMax + "℃") : "-", cx + colW / 2, y3, colW / 2, mRows[3], "bold 13px 'Malgun Gothic', sans-serif", "#dc2626");
 
     var amPopTxt = formatPopText(it.amPop), pmPopTxt = formatPopText(it.pmPop);
-    drawTextCenter(ctx, amPopTxt, cx, y4, colW / 2, mRows[4], amPopTxt.length >= 4 ? "bold 9.5px 'Malgun Gothic', sans-serif" : "bold 11px 'Malgun Gothic', sans-serif", isHighPop(it.amPop) ? "#1d4ed8" : "#334155");
-    drawTextCenter(ctx, pmPopTxt, cx + colW / 2, y4, colW / 2, mRows[4], pmPopTxt.length >= 4 ? "bold 9.5px 'Malgun Gothic', sans-serif" : "bold 11px 'Malgun Gothic', sans-serif", isHighPop(it.pmPop) ? "#1d4ed8" : "#334155");
+    drawTextCenter(ctx, amPopTxt, cx, y4, colW / 2, mRows[4], amPopTxt.length >= 4 ? "9.5px 'Malgun Gothic', sans-serif" : "11px 'Malgun Gothic', sans-serif", "#111827");
+    drawTextCenter(ctx, pmPopTxt, cx + colW / 2, y4, colW / 2, mRows[4], pmPopTxt.length >= 4 ? "9.5px 'Malgun Gothic', sans-serif" : "11px 'Malgun Gothic', sans-serif", "#111827");
     if (d > 0) { ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = "#cbd5e1"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, y + 6); ctx.lineTo(cx, y + midH - 6); ctx.stroke(); ctx.restore(); }
   }
   ctx.strokeStyle = "#222"; ctx.lineWidth = 1.5; ctx.strokeRect(mx, y, cw, midH); ctx.beginPath(); ctx.moveTo(midX, y); ctx.lineTo(midX, y + midH); ctx.stroke();
