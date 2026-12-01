@@ -1750,7 +1750,7 @@ const HTML_SHIP = `<!doctype html>
 
  async function copyHwpTable() {
     if (!lastRows.length) return alert("먼저 [조회하기]를 눌러 데이터를 불러와 주세요.");
-    const tsv = lastRows.map(r => [r.time, r.weather, r.vis, r.windDir, r.windSpd, r.dam].join("\t")).join("\n");
+    const tsv = lastRows.map(r => [r.time, r.weather, r.vis, r.windDir, r.windSpd, r.dam].join("\\t")).join("\\n");
     const htmlRows = lastRows.map(r =>
       "<tr>" +
       "<td>" + r.time + "</td>" +
@@ -1773,16 +1773,15 @@ const HTML_SHIP = `<!doctype html>
       } else {
         await navigator.clipboard.writeText(tsv);
       }
-      alert("복사되었습니다!\n한글(HWP) 입항신고서 기상상황 표의 첫 시간 칸(예: 07:00 칸)을 클릭한 뒤 Ctrl+V를 누르세요.");
+      alert("복사되었습니다!\\n한글(HWP) 입항신고서 기상상황 표의 첫 시간 칸(예: 07:00 칸)을 클릭한 뒤 Ctrl+V를 누르세요.");
     } catch (e) {
       try {
         await navigator.clipboard.writeText(tsv);
-        alert("텍스트 형식으로 복사되었습니다.\n한글(HWP)에서 안 나뉘면 표를 직접 드래그해 Ctrl+C 후 붙여넣어 주세요.");
+        alert("텍스트 형식으로 복사되었습니다.\\n한글(HWP)에서 안 나뉘면 표를 직접 드래그해 Ctrl+C 후 붙여넣어 주세요.");
       } catch {
         alert("클립보드 복사 권한이 차단되어 있습니다. 표를 직접 드래그해 복사해 주세요.");
       }
     }
-  }
   }
 
   initShip();
