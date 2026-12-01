@@ -348,7 +348,7 @@ const degToDirKo = (deg) => ["북풍", "북동풍", "동풍", "남동풍", "남�
  * 기상청 단기예보(VilageFcst) 최신 발표시각 계산 (02, 05, 08, 11, 14, 17, 20, 23시 + 15분 버퍼)
  */
 function getLatestVilageBase(refDate) {
-  const adj = addMinutesUtc(refDate, -5);
+  const adj = addMinutesUtc(refDate, -15);
   const h = adj.getUTCHours();
   const slots = [2, 5, 8, 11, 14, 17, 20, 23];
   let picked = -1;
@@ -548,14 +548,14 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     const needNoon = h >= 11 && latestV.t !== "1100";
     const backupV = h >= 5 ? { d: refNow, t: "0500" } : { d: refNow, t: "0200" };
 
-    const mkV = (d, t, rows = 2000) => `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${key}&numOfRows=${rows}&pageNo=1&dataType=JSON&base_date=${fmtYmd(d)}&base_time=${t}&nx=${SEOUL_NX}&ny=${SEOUL_NY}`;
+    const mkV = (d, t, rows = 1000) => `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${key}&numOfRows=${rows}&pageNo=1&dataType=JSON&base_date=${fmtYmd(d)}&base_time=${t}&nx=${SEOUL_NX}&ny=${SEOUL_NY}`;
     const tmC = h >= 18 ? [{ d: refNow, fc: `${fmtYmd(refNow)}1800` }, { d: refNow, fc: `${fmtYmd(refNow)}0600` }]
       : h >= 6 ? [{ d: refNow, fc: `${fmtYmd(refNow)}0600` }, { d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}1800` }]
       : [{ d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}1800` }, { d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}0600` }];
 
     let [vW, vBackW, vNoonW, mid1, wrnW] = await Promise.all([
-      fetchJsonSafe(mkV(latestV.d, latestV.t, 2000)),
-      needBackup ? fetchJsonSafe(mkV(backupV.d, backupV.t, 600)) : Promise.resolve({ ok: false, json: null }),
+      fetchJsonSafe(mkV(latestV.d, latestV.t, 1000)),
+      needBackup ? fetchJsonSafe(mkV(backupV.d, backupV.t, 500)) : Promise.resolve({ ok: false, json: null }),
       needNoon ? fetchJsonSafe(mkV(refNow, "1100", 400)) : Promise.resolve({ ok: false, json: null }),
       fetchMidPair(key, tmC[0].fc),
       fetchJsonSafe(`https://apis.data.go.kr/1360000/WthrWrnInfoService/getPwnStatus?serviceKey=${key}&numOfRows=10&pageNo=1&dataType=JSON`),
@@ -564,17 +564,12 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     let vItems = extractItems(vW.json);
     if (!vItems.length) {
       const prevV = getLatestVilageBase(addMinutesUtc(refNow, -180));
-      vW = await fetchJsonSafe(mkV(prevV.d, prevV.t, 2000));
-      vItems = extractItems(vW.json);
-    }
-    if (!vItems.length) {
-      const prevV2 = getLatestVilageBase(addMinutesUtc(refNow, -360));
-      vW = await fetchJsonSafe(mkV(prevV2.d, prevV2.t, 2000));
+      vW = await fetchJsonSafe(mkV(prevV.d, prevV.t, 1000));
       vItems = extractItems(vW.json);
     }
     if (!vItems.length && refNow !== now) {
       const nowV = getLatestVilageBase(now);
-      vW = await fetchJsonSafe(mkV(nowV.d, nowV.t, 2000));
+      vW = await fetchJsonSafe(mkV(nowV.d, nowV.t, 1000));
       vItems = extractItems(vW.json);
     }
     if (!vItems.length) return { ok: false, reason: "호출오류", detail: vW.rawError || vW.json?.response?.header?.resultMsg || "단기예보 응답 없음" };
@@ -603,6 +598,7 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     }
 
     const targetYmd = fmtYmd(targetDate);
+    const targetHm = targetDate.getUTCHours() * 100 + targetDate.getUTCMinutes();
 
     const byDate = {};
     const ensureDay = (d) => {
@@ -619,6 +615,7 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     for (const it of vItems) {
       const d = it.fcstDate;
       const b = ensureDay(d), t = Number(it.fcstTime), val = it.fcstValue;
+      const isPastToday = (d === targetYmd && t < targetHm);
 
       if (it.category === "TMN") b.tmn = Math.round(Number(val));
       if (it.category === "TMX") b.tmx = Math.round(Number(val));
@@ -626,16 +623,18 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       if (it.category === "VEC" && t >= 900 && t <= 1800) b.vecs.push(Number(val));
       if (it.category === "WSD" && t >= 900 && t <= 1800) b.wsds.push(Number(val));
 
-      if (t >= 600 && t < 1200) {
-        if (it.category === "SKY") b.amSky.push(Number(val));
-        if (it.category === "PTY") b.amPty.push(Number(val));
-        if (it.category === "POP") b.amPop.push(Number(val));
-      } else if (t >= 1200 && t <= 2300) {
-        if (it.category === "SKY") b.pmSky.push(Number(val));
-        if (it.category === "PTY") b.pmPty.push(Number(val));
-        if (it.category === "POP") {
-          if (t === 1200) b.pmPop12.push(Number(val));
-          else if (d === targetYmd || t <= 1800) b.pmPop.push(Number(val));
+      if (!isPastToday) {
+        if (t >= 600 && t < 1200) {
+          if (it.category === "SKY") b.amSky.push(Number(val));
+          if (it.category === "PTY") b.amPty.push(Number(val));
+          if (it.category === "POP") b.amPop.push(Number(val));
+        } else if (t >= 1200 && t <= 2300) {
+          if (it.category === "SKY") b.pmSky.push(Number(val));
+          if (it.category === "PTY") b.pmPty.push(Number(val));
+          if (it.category === "POP") {
+            if (t === 1200) b.pmPop12.push(Number(val));
+            else if (d === targetYmd || t <= 1800) b.pmPop.push(Number(val));
+          }
         }
       }
     }
@@ -701,12 +700,9 @@ async function fetchKmaAll(rawKey, now, targetDate) {
         let amIcon = hasShortAm
           ? skyPtyToIcon(b.amSky, b.amPty)
           : (off === 0 ? "none" : wfTextToIcon(landItem?.[`wf${midIdx}Am`] || landItem?.[`wf${midIdx}`] || "구름많음"));
-        let pmIcon = hasShortPm
+        const pmIcon = hasShortPm
           ? skyPtyToIcon(b.pmSky, b.pmPty)
           : wfTextToIcon(landItem?.[`wf${midIdx}Pm`] || landItem?.[`wf${midIdx}`] || "구름많음");
-        if (off === 0 && pmIcon === "sun" && (b.pmSky || []).some((s) => s >= 2)) {
-          pmIcon = "partly";
-        }
         if (amIcon === "rain" && pmIcon === "sun") amIcon = "rain_sun";
 
         const fallbackMin = taItem?.[`taMin${midIdx}`] ?? "";
@@ -748,7 +744,6 @@ async function fetchKmaAll(rawKey, now, targetDate) {
         });
       }
     }
-
     return { ok: true, shortTerm, midTerm, midWarning: (!taItem || !landItem) ? `중기예보 미수신 (${midErr || "응답없음"})` : null, wrnError };
   } catch (e) {
     return { ok: false, reason: "통신오류", detail: String(e.message || e) };
