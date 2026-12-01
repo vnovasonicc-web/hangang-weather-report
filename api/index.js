@@ -145,21 +145,17 @@ async function fetchJsonSafe(url, timeoutMs = 8000) {
   }
 }
 
-async function fetchHrfcoPath(key, path, timeoutMs = 3500) {
+async function fetchHrfcoPath(key, path, timeoutMs = 9000) {
   const cleanKey = String(key || "").trim();
-  const urls = [`https://api.hrfco.go.kr/${cleanKey}${path}`, `http://api.hrfco.go.kr/${cleanKey}${path}`];
-  const tryOne = async (u) => {
-    const res = await fetchWithTimeout(u, { headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/json" } }, timeoutMs);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    if (!json || !Array.isArray(json.content)) throw new Error("빈 응답");
-    return json;
-  };
+  const url = `http://api.hrfco.go.kr/${cleanKey}${path}`;
   try {
-    return { ok: true, json: await Promise.any(urls.map(tryOne)), error: null };
-  } catch (agg) {
-    const first = (agg?.errors || [agg])[0];
-    return { ok: false, json: null, error: first?.name === "AbortError" ? "응답시간 초과" : String(first?.message || "HRFCO 호출 실패") };
+    const res = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/json" } }, timeoutMs);
+    if (!res.ok) return { ok: false, json: null, error: `HTTP ${res.status}` };
+    const json = await res.json();
+    if (!json || !Array.isArray(json.content)) return { ok: false, json: null, error: "빈 응답" };
+    return { ok: true, json, error: null };
+  } catch (e) {
+    return { ok: false, json: null, error: e?.name === "AbortError" ? "응답시간 초과" : String(e?.message || "HRFCO 호출 실패") };
   }
 }
 
@@ -672,8 +668,8 @@ async function fetchPaldangDam(rawKey, now, targetDate, isHist) {
   try {
     const rangePath = `/dam/list/10M/${PALDANG_DAM_CODE}/${fmtYmdhm(addMinutesUtc(ref, -120))}/${tStr}.json`;
     const [r10, latest] = await Promise.all([
-      fetchHrfcoPath(key, rangePath, 3500),
-      !isHist ? fetchHrfcoPath(key, `/dam/list/10M.json`, 3500) : Promise.resolve({ ok: false }),
+      fetchHrfcoPath(key, rangePath, 9000),
+      !isHist ? fetchHrfcoPath(key, `/dam/list/10M.json`, 9000) : Promise.resolve({ ok: false }),
     ]);
 
     if (r10.ok) {
@@ -721,8 +717,8 @@ async function fetchHrfcoJamsugyoWl(rawKey, now, targetDate, isHist) {
   try {
     const rangePath = `/waterlevel/list/10M/${JAMSUGYO_WL_CODE}/${fmtYmdhm(addMinutesUtc(ref, -120))}/${tStr}.json`;
     const [r10, latest] = await Promise.all([
-      fetchHrfcoPath(key, rangePath, 3500),
-      !isHist ? fetchHrfcoPath(key, `/waterlevel/list/10M.json`, 3500) : Promise.resolve({ ok: false }),
+      fetchHrfcoPath(key, rangePath, 9000),
+      !isHist ? fetchHrfcoPath(key, `/waterlevel/list/10M.json`, 9000) : Promise.resolve({ ok: false }),
     ]);
 
     if (r10.ok) {
