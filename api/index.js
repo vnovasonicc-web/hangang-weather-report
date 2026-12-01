@@ -12,6 +12,8 @@ const crypto = require("crypto");
 const DEFAULT_JAMSU_REF = 11.70;
 const PALDANG_DAM_CODE = "1017310";
 const JAMSUGYO_WL_CODE = "1018680";
+const SEOUL_NX = 60;
+const SEOUL_NY = 127;
 const DAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
 const MULTAE_15 = [
   "턱사리", "한사리", "목사리", "어깨사리", "허리사리",
@@ -275,7 +277,7 @@ function pickClosestByYmdhm(list, targetYmdhm, field) {
   return bp || ba;
 }
 
-function calcSunTimesKst(kstDate, lat = 37.45194, lon = 126.59222) {
+function calcSunTimesKst(kstDate, lat = 37.5665, lon = 126.9780) {
   const y = kstDate.getUTCFullYear(), m = kstDate.getUTCMonth() + 1, d = kstDate.getUTCDate();
   const a = Math.floor((14 - m) / 12), yy = y + 4800 - a, mm = m + 12 * a - 3;
   const jdn = d + Math.floor((153 * mm + 2) / 5) + 365 * yy + Math.floor(yy / 4) - Math.floor(yy / 100) + Math.floor(yy / 400) - 32045;
@@ -310,8 +312,15 @@ function getLunarInfo(kstDate) {
 
 function pickDominantSky(arr, fb) {
   const src = arr?.length ? arr : (fb?.length ? fb : [1]);
-  const cnt = {}; let best = src[0], bc = 0;
-  for (const v of src) { cnt[v] = (cnt[v] || 0) + 1; if (cnt[v] > bc || (cnt[v] === bc && v > best)) { bc = cnt[v]; best = v; } }
+  const cnt = {};
+  let best = src[0], bc = 0;
+  for (const v of src) {
+    cnt[v] = (cnt[v] || 0) + 1;
+    if (cnt[v] > bc || (cnt[v] === bc && v > best)) {
+      bc = cnt[v];
+      best = v;
+    }
+  }
   return best;
 }
 
@@ -349,30 +358,34 @@ function getLatestVilageBase(refDate) {
 }
 
 /**
- * 날씨누리 일별 예보 기준 단기 아이콘 매핑
- * - 강수(PTY)가 비/소나기이고 맑음/구름많음(SKY=1,3)이 섞여 있으면 'rain_sun' (우산+해), 흐림(SKY=4)이면 'rain' (우산)
- * - 비 없을 때 맑음(SKY=1)은 'sun', 구름많음/흐림(SKY=3,4)은 날씨누리 일별 표 기준 'cloud' (회색 구름)
+ * 날씨누리 기호 기준 단기 아이콘 매핑
+ * - SKY: 1(맑음), 3(구름많음 -> 태양+구름 partly), 4(흐림 -> cloud)
+ * - PTY: 0(없음), 1(비), 2(비/눈), 3(눈), 4(소나기), 5(빗방울), 6(빗방울눈날림), 7(눈날림)
  */
 function skyPtyToIcon(skyArr, ptyArr) {
-  const ptys = Array.isArray(ptyArr) ? ptyArr : [Number(ptyArr || 0)];
-  const skys = Array.isArray(skyArr) ? skyArr : [Number(skyArr || 1)];
-  const hasRainSnow = ptys.some((p) => p === 2);
-  const hasSnow = ptys.some((p) => p === 3);
-  const hasRain = ptys.some((p) => p === 1 || p === 4);
+  const ptys = (Array.isArray(ptyArr) ? ptyArr : [Number(ptyArr || 0)]).map((x) => Number(x || 0));
+  const skys = (Array.isArray(skyArr) ? skyArr : [Number(skyArr || 1)]).map((x) => Number(x || 1));
+
+  const hasSnow = ptys.some((p) => p === 3 || p === 7);
+  const hasRainSnow = ptys.some((p) => p === 2 || p === 6);
+  const hasRain = ptys.some((p) => p === 1 || p === 4 || p === 5);
+
   if (hasRainSnow || (hasRain && hasSnow)) return "rain_snow";
   if (hasSnow) return "snow";
   if (hasRain) {
-    const hasDry = ptys.some((p) => p === 0);
-    const hasSunOrPartly = skys.some((s) => s === 1 || s === 3);
-    return (hasDry || hasSunOrPartly) ? "rain_sun" : "rain";
+    const hasDryOrClear = ptys.some((p) => p === 0) || skys.some((s) => s === 1 || s === 3);
+    return hasDryOrClear ? "rain_sun" : "rain";
   }
+
   const domSky = pickDominantSky(skys, [1]);
   if (domSky === 1) return "sun";
+  if (domSky === 3) return "partly";
   return "cloud";
 }
 
 function wfTextToIcon(t) {
   const s = String(t || "").trim();
+  if (!s || s === "-") return "cloud";
   const hasSnow = s.includes("눈");
   const hasRain = s.includes("비") || s.includes("소나기");
   const hasClear = s.includes("맑");
@@ -380,6 +393,7 @@ function wfTextToIcon(t) {
   if (hasSnow) return "snow";
   if (hasRain) return hasClear ? "rain_sun" : "rain";
   if (hasClear && !s.includes("구름") && !s.includes("흐림")) return "sun";
+  if (s.includes("구름많") || s.includes("구름조금") || (hasClear && s.includes("구름"))) return "partly";
   return "cloud";
 }
 
@@ -524,7 +538,7 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     const needNoon = h >= 11 && latestV.t !== "1100";
     const backupV = h >= 5 ? { d: refNow, t: "0500" } : { d: refNow, t: "0200" };
 
-    const mkV = (d, t, rows = 2000) => `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${key}&numOfRows=${rows}&pageNo=1&dataType=JSON&base_date=${fmtYmd(d)}&base_time=${t}&nx=60&ny=127`;
+    const mkV = (d, t, rows = 2000) => `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${key}&numOfRows=${rows}&pageNo=1&dataType=JSON&base_date=${fmtYmd(d)}&base_time=${t}&nx=${SEOUL_NX}&ny=${SEOUL_NY}`;
     const tmC = h >= 18 ? [{ d: refNow, fc: `${fmtYmd(refNow)}1800` }, { d: refNow, fc: `${fmtYmd(refNow)}0600` }]
       : h >= 6 ? [{ d: refNow, fc: `${fmtYmd(refNow)}0600` }, { d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}1800` }]
       : [{ d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}1800` }, { d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}0600` }];
@@ -574,18 +588,22 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     }
 
     const targetYmd = fmtYmd(targetDate);
-    const targetHm = targetDate.getUTCHours() * 100 + targetDate.getUTCMinutes();
 
     const byDate = {};
     const ensureDay = (d) => {
-      if (!byDate[d]) byDate[d] = { tmn: null, tmx: null, tmps: [], vecs: [], wsds: [], amSky: [], amPty: [], amPop: [], pmSky: [], pmPty: [], pmPop: [], pmPop12: [] };
+      if (!byDate[d]) {
+        byDate[d] = {
+          tmn: null, tmx: null, tmps: [], vecs: [], wsds: [],
+          amSky: [], amPty: [], amPop: [],
+          pmSky: [], pmPty: [], pmPop: [], pmPop12: [],
+        };
+      }
       return byDate[d];
     };
 
     for (const it of vItems) {
       const d = it.fcstDate;
       const b = ensureDay(d), t = Number(it.fcstTime), val = it.fcstValue;
-      const isPastToday = (d === targetYmd && t < targetHm);
 
       if (it.category === "TMN") b.tmn = Math.round(Number(val));
       if (it.category === "TMX") b.tmx = Math.round(Number(val));
@@ -593,19 +611,16 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       if (it.category === "VEC" && t >= 900 && t <= 1800) b.vecs.push(Number(val));
       if (it.category === "WSD" && t >= 900 && t <= 1800) b.wsds.push(Number(val));
 
-      if (!isPastToday) {
-        if (t >= 600 && t < 1200) {
-          if (it.category === "SKY") b.amSky.push(Number(val));
-          if (it.category === "PTY") b.amPty.push(Number(val));
-          if (it.category === "POP") b.amPop.push(Number(val));
-        } else if (t >= 1200 && t <= 2300) {
-          if (it.category === "SKY") b.pmSky.push(Number(val));
-          if (it.category === "PTY") b.pmPty.push(Number(val));
-          // 수정
-if (it.category === "POP") {
-  if (t === 1200) b.pmPop12.push(Number(val));
-  else if (d === targetYmd || t <= 1800) b.pmPop.push(Number(val));
-}
+      if (t >= 600 && t < 1200) {
+        if (it.category === "SKY") b.amSky.push(Number(val));
+        if (it.category === "PTY") b.amPty.push(Number(val));
+        if (it.category === "POP") b.amPop.push(Number(val));
+      } else if (t >= 1200 && t <= 2300) {
+        if (it.category === "SKY") b.pmSky.push(Number(val));
+        if (it.category === "PTY") b.pmPty.push(Number(val));
+        if (it.category === "POP") {
+          if (t === 1200) b.pmPop12.push(Number(val));
+          else if (d === targetYmd || t <= 1800) b.pmPop.push(Number(val));
         }
       }
     }
@@ -668,7 +683,7 @@ if (it.category === "POP") {
       const midIdx = Math.min(10, Math.max(3, diffUtcDays(dt, usedTm)));
 
       if (hasShortAny && off <= 4 && (hasShortAm || hasShortPm)) {
-       let amIcon = hasShortAm
+        let amIcon = hasShortAm
           ? skyPtyToIcon(b.amSky, b.amPty)
           : (off === 0 ? "none" : wfTextToIcon(landItem?.[`wf${midIdx}Am`] || landItem?.[`wf${midIdx}`] || "구름많음"));
         const pmIcon = hasShortPm
@@ -680,7 +695,7 @@ if (it.category === "POP") {
         const fallbackMax = taItem?.[`taMax${midIdx}`] ?? "";
         const pmPopSrc = b.pmPop.length ? b.pmPop : b.pmPop12;
         let pmPopVal = hasShortPm ? (pmPopSrc.length ? Math.max(...pmPopSrc) : 0) : (landItem?.[`rnSt${midIdx}Pm`] ?? 0);
-        if (off === 4 && pmPopVal === 0 && landItem?.[`rnSt${midIdx}Pm`] != null) {
+        if (off === 4 && Number(pmPopVal) === 0 && landItem?.[`rnSt${midIdx}Pm`] != null) {
           pmPopVal = Number(landItem[`rnSt${midIdx}Pm`]);
         }
 
@@ -1191,7 +1206,7 @@ function formatPopText(raw) {
   if (raw === undefined || raw === null || raw === "") return "0%";
   var s = String(raw).trim();
   if (s === "-") return "-";
-  if (/^\\d+(\\.\\d+)?$/.test(s)) return s + "%";
+  if (/^\d+(\.\d+)?$/.test(s)) return s + "%";
   return s;
 }
 
