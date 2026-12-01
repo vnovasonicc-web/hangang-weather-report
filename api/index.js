@@ -664,75 +664,53 @@ async function fetchKhoaTides(rawKey, baseDate) {
 async function fetchPaldangDam(rawKey, now, targetDate, isHist) {
   if (!rawKey) return { ok: false, reason: "키 미등록", detail: "HRFCO_API_KEY 필요" };
   const key = rawKey.trim(), ref = floor10Min(targetDate.getTime() > now.getTime() ? now : targetDate), tStr = fmtYmdhm(ref);
-  let lastErr = "HRFCO 응답 지연";
   try {
-    const rangePath = `/dam/list/10M/${PALDANG_DAM_CODE}/${fmtYmdhm(addMinutesUtc(ref, -120))}/${tStr}.json`;
-    const [r10, latest] = await Promise.all([
-      fetchHrfcoPath(key, rangePath, 9000),
-      !isHist ? fetchHrfcoPath(key, `/dam/list/10M.json`, 9000) : Promise.resolve({ ok: false }),
-    ]);
-
+    if (!isHist) {
+      const latest = await fetchHrfcoPath(key, `/dam/list/10M.json`, 9000);
+      if (latest.ok) {
+        const p = (latest.json?.content || []).find((d) => String(d.dmobscd) === PALDANG_DAM_CODE);
+        if (p && p.tototf !== undefined && p.tototf !== null && p.tototf !== "") {
+          const v = Math.round(Number(p.tototf));
+          return { ok: true, value: isNaN(v) ? String(p.tototf) : String(v), obsTime: formatObsTime(p.ymdhm) };
+        }
+      } else {
+        return { ok: false, reason: "호출실패", detail: latest.error || "HRFCO 응답 지연" };
+      }
+    }
+    const r10 = await fetchHrfcoPath(key, `/dam/list/10M/${PALDANG_DAM_CODE}/${fmtYmdhm(addMinutesUtc(ref, -120))}/${tStr}.json`, 9000);
     if (r10.ok) {
       const picked = pickClosestByYmdhm(r10.json?.content, tStr, "tototf");
-      if (picked) { const v = Math.round(Number(picked.tototf)); return { ok: true, value: isNaN(v) ? String(picked.tototf) : String(v), obsTime: formatObsTime(picked.ymdhm) }; }
-    } else if (r10.error) lastErr = r10.error;
-
-    if (!isHist && latest.ok) {
-      const p = (latest.json?.content || []).find((d) => String(d.dmobscd) === PALDANG_DAM_CODE);
-      if (p) { const v = Math.round(Number(p.tototf)); return { ok: true, value: isNaN(v) ? String(p.tototf) : String(v), obsTime: formatObsTime(p.ymdhm) }; }
-    } else if (!isHist && latest.error) lastErr = latest.error;
-
-    return { ok: false, reason: "호출실패", detail: lastErr };
+      if (picked) {
+        const v = Math.round(Number(picked.tototf));
+        return { ok: true, value: isNaN(v) ? String(picked.tototf) : String(v), obsTime: formatObsTime(picked.ymdhm) };
+      }
+    }
+    return { ok: false, reason: "호출실패", detail: r10.error || "HRFCO 응답 지연" };
   } catch (e) { return { ok: false, reason: "통신오류", detail: String(e.message || e) }; }
 }
-
-async function fetchJamsugyoInfo(hrfcoKey, now, targetDate, isHist) {
-  if (isHist) {
-    const hWl = await fetchHrfcoJamsugyoWl(hrfcoKey, now, targetDate, true);
-    if (hWl.wl) return { ok: true, label: "연동완료", clearance: Math.max(0, DEFAULT_JAMSU_REF - Number(hWl.wl)).toFixed(2), waterLevel: hWl.wl, obsTime: hWl.obsTime, source: "hrfco_hist" };
-    return { ok: false, reason: "호출실패", detail: hWl.error || "잠수교 수위 조회 지연" };
-  }
-  const [directVal, wlObj] = await Promise.all([scrapeHangangJamsugyo(), fetchHrfcoJamsugyoWl(hrfcoKey, now, targetDate, false)]);
-  if (directVal) return { ok: true, label: "연동완료", clearance: directVal, waterLevel: wlObj.wl || "", obsTime: wlObj.obsTime || "", source: "hangang" };
-  if (wlObj.wl) return { ok: true, label: "연동완료", clearance: Math.max(0, DEFAULT_JAMSU_REF - Number(wlObj.wl)).toFixed(2), waterLevel: wlObj.wl, obsTime: wlObj.obsTime, source: "hrfco_calc" };
-  return { ok: false, reason: "호출실패", detail: wlObj.error || "잠수교 수위 조회 지연" };
-}
-
-async function scrapeHangangJamsugyo() {
-  for (const url of ["https://hangang.seoul.go.kr/www/main/waterLevel.layer", "https://hangang.seoul.go.kr/"]) {
-    try {
-      const res = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0 Chrome/126.0", "Accept-Language": "ko-KR,ko;q=0.9" } }, 2500);
-      if (!res.ok) continue;
-      const m = (await res.text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").match(/(?:통과높이|형하고)[^0-9]{0,25}(\d+\.\d+)/i);
-      if (m?.[1] && Number(m[1]) >= 4.0 && Number(m[1]) <= 11.5) return Number(m[1]).toFixed(2);
-    } catch {}
-  }
-  return "";
-}
-
 async function fetchHrfcoJamsugyoWl(rawKey, now, targetDate, isHist) {
   if (!rawKey) return { wl: "", obsTime: "", error: "HRFCO_API_KEY 필요" };
   const key = rawKey.trim(), ref = floor10Min(targetDate.getTime() > now.getTime() ? now : targetDate), tStr = fmtYmdhm(ref);
-  let lastErr = "HRFCO 응답 지연";
   try {
-    const rangePath = `/waterlevel/list/10M/${JAMSUGYO_WL_CODE}/${fmtYmdhm(addMinutesUtc(ref, -120))}/${tStr}.json`;
-    const [r10, latest] = await Promise.all([
-      fetchHrfcoPath(key, rangePath, 9000),
-      !isHist ? fetchHrfcoPath(key, `/waterlevel/list/10M.json`, 9000) : Promise.resolve({ ok: false }),
-    ]);
-
+    if (!isHist) {
+      const latest = await fetchHrfcoPath(key, `/waterlevel/list/10M.json`, 9000);
+      if (latest.ok) {
+        const f = (latest.json?.content || []).find((d) => String(d.wlobscd) === JAMSUGYO_WL_CODE);
+        const n = f ? Number(String(f.wl ?? "").trim()) : NaN;
+        if (!isNaN(n)) return { wl: n.toFixed(2), obsTime: formatObsTime(f.ymdhm), error: null };
+      } else {
+        return { wl: "", obsTime: "", error: latest.error || "HRFCO 응답 지연" };
+      }
+    }
+    const r10 = await fetchHrfcoPath(key, `/waterlevel/list/10M/${JAMSUGYO_WL_CODE}/${fmtYmdhm(addMinutesUtc(ref, -120))}/${tStr}.json`, 9000);
     if (r10.ok) {
       const picked = pickClosestByYmdhm(r10.json?.content, tStr, "wl");
-      if (picked) { const n = Number(String(picked.wl).trim()); if (!isNaN(n)) return { wl: n.toFixed(2), obsTime: formatObsTime(picked.ymdhm), error: null }; }
-    } else if (r10.error) lastErr = r10.error;
-
-    if (!isHist && latest.ok) {
-      const f = (latest.json?.content || []).find((d) => String(d.wlobscd) === JAMSUGYO_WL_CODE);
-      const n = f ? Number(String(f.wl ?? "").trim()) : NaN;
-      if (!isNaN(n)) return { wl: n.toFixed(2), obsTime: formatObsTime(f.ymdhm), error: null };
-    } else if (!isHist && latest.error) lastErr = latest.error;
-
-    return { wl: "", obsTime: "", error: lastErr };
+      if (picked) {
+        const n = Number(String(picked.wl).trim());
+        if (!isNaN(n)) return { wl: n.toFixed(2), obsTime: formatObsTime(picked.ymdhm), error: null };
+      }
+    }
+    return { wl: "", obsTime: "", error: r10.error || "HRFCO 응답 지연" };
   } catch (e) { return { wl: "", obsTime: "", error: String(e.message || e) }; }
 }
 
