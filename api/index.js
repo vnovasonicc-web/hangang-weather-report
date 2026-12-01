@@ -14,6 +14,7 @@ const PALDANG_DAM_CODE = "1017310";
 const JAMSUGYO_WL_CODE = "1018680";
 const SEOUL_NX = 60;
 const SEOUL_NY = 127;
+const MID_DAYS_COUNT = 10; // 날씨누리 일별 예보 기준 1일~10일 (총 10열)
 const DAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
 const MULTAE_15 = [
   "턱사리", "한사리", "목사리", "어깨사리", "허리사리",
@@ -377,9 +378,10 @@ function skyPtyToIcon(skyArr, ptyArr) {
     return hasDryOrClear ? "rain_sun" : "rain";
   }
 
+  // 구름많음(SKY=3)과 맑음(SKY=1)이 혼재된 시간대에는 날씨누리처럼 태양+구름(partly) 우선 반영
+  if (skys.some((s) => s === 3)) return "partly";
   const domSky = pickDominantSky(skys, [1]);
   if (domSky === 1) return "sun";
-  if (domSky === 3) return "partly";
   return "cloud";
 }
 
@@ -398,7 +400,7 @@ function wfTextToIcon(t) {
 }
 
 /**
- * 날씨누리 중기예보(5~10일차) 강수확률 텍스트 변환 (거의없음 / 조금 / 보통 / 높음)
+ * 날씨누리 중기예보 강수확률 텍스트 변환 (거의없음 / 조금 / 보통 / 높음)
  */
 function popToMidLabel(popVal) {
   const n = Number(popVal);
@@ -671,7 +673,7 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     });
 
     const midTerm = [];
-    for (let off = 0; off < 11; off++) {
+    for (let off = 0; off < MID_DAYS_COUNT; off++) {
       const dt = addDaysUtc(targetDate, off), dow = DAYS_KO[dt.getUTCDay()], dayNum = dt.getUTCDate();
       const subLabel = off === 0 ? "오늘" : off === 1 ? "내일" : off === 2 ? "모레" : `(${dow})`;
       const dateTitle = off <= 2 ? `${dayNum}일(${dow})` : `${dayNum}일`;
@@ -865,7 +867,7 @@ async function fetchHrfcoJamsugyoWl(rawKey, now, targetDate, isHist) {
 }
 
 const buildDefaultShortTerm = (d) => ["오늘", "내일", "모레"].map((l, i) => ({ label: `${l} (${DAYS_KO[addDaysUtc(d, i).getUTCDay()]})`, min: "", max: "", wind: "-", warning: "없음" }));
-const buildDefaultMidTerm = (d) => Array.from({ length: 11 }, (_, i) => { const dt = addDaysUtc(d, i), dow = DAYS_KO[dt.getUTCDay()]; return { dateTitle: i <= 2 ? `${dt.getUTCDate()}일(${dow})` : `${dt.getUTCDate()}일`, subLabel: i === 0 ? "오늘" : i === 1 ? "내일" : i === 2 ? "모레" : `(${dow})`, dow, amIcon: "sun", pmIcon: "sun", min: "", max: "", amPop: 0, pmPop: 0 }; });
+const buildDefaultMidTerm = (d) => Array.from({ length: MID_DAYS_COUNT }, (_, i) => { const dt = addDaysUtc(d, i), dow = DAYS_KO[dt.getUTCDay()]; return { dateTitle: i <= 2 ? `${dt.getUTCDate()}일(${dow})` : `${dt.getUTCDate()}일`, subLabel: i === 0 ? "오늘" : i === 1 ? "내일" : i === 2 ? "모레" : `(${dow})`, dow, amIcon: "sun", pmIcon: "sun", min: "", max: "", amPop: 0, pmPop: 0 }; });
 const buildDefaultTides = (d) => Array.from({ length: 7 }, (_, i) => { const dt = addDaysUtc(d, i), ln = getLunarInfo(dt), sn = calcSunTimesKst(dt); return { date: `${fmtMd(dt)} (${DAYS_KO[dt.getUTCDay()]})`, lunar: ln.lunarStr, lunarDay: ln.lunarDay, multae: ln.multae, sunrise: sn.sunrise, sunset: sn.sunset, events: Array.from({ length: 4 }, () => ({ time: "--:--", level: "--cm", type: "N" })) }; });
 
 /* ============================================================================
@@ -1112,12 +1114,13 @@ const HTML_APP = `<!DOCTYPE html>
 <script>
 var AUTH_ENABLED = __AUTH_ENABLED__;
 var API_BASE = location.pathname;
+var MID_DAYS_UI = 10;
 var SITES = ["강서", "여의도", "잠실"], DAYS_KO_UI = ["일", "월", "화", "수", "목", "금", "토"];
 var photos = [null, null, null], rotations = [0, 0, 0];
 var apiData = null, hrfcoData = null;
 var weatherErrors = {}, hrfcoErrors = {};
 var shortOverrides = [null, null, null];
-var midOverrides = Array.from({ length: 11 }, function() { return null; });
+var midOverrides = Array.from({ length: MID_DAYS_UI }, function() { return null; });
 var JAMSU_REF_KEY = "hangang_jamsu_ref_v5", CUSTOM_LOGO_KEY = "hangang_custom_logo_v6";
 var officialLogoImg = null, logoLoaded = false, fetchSeq = 0, fetchTimer = null;
 
@@ -1140,7 +1143,7 @@ function initMidDaySelector() {
   var sel = document.getElementById("midDaySel");
   var base = parseLocalInput(document.getElementById("inBaseTime").value);
   var html = "";
-  for (var i = 0; i < 11; i++) {
+  for (var i = 0; i < MID_DAYS_UI; i++) {
     var dt = new Date(base.getTime() + i * 86400000);
     var lbl = (i === 0 ? "오늘" : i === 1 ? "내일" : i === 2 ? "모레" : (i + 1) + "일차");
     html += '<option value="' + i + '">' + dt.getDate() + '일 (' + DAYS_KO_UI[dt.getDay()] + ') · ' + lbl + '</option>';
@@ -1196,7 +1199,7 @@ function saveDayOverrideFromForm() {
 
 function clearManualOverrides() {
   shortOverrides = [null, null, null];
-  midOverrides = Array.from({ length: 11 }, function() { return null; });
+  midOverrides = Array.from({ length: MID_DAYS_UI }, function() { return null; });
   syncShortInputsFromData();
   loadDayOverrideToForm();
   renderCanvas();
@@ -1579,7 +1582,7 @@ function renderCanvas() {
   y += 50;
 
   y += 14;
-  var midH = 216, mLblCol = 104, lblW = 58, midX = mx + mLblCol, midW = cw - mLblCol, colW = (midW - lblW) / 11;
+  var midH = 216, mLblCol = 104, lblW = 58, midX = mx + mLblCol, midW = cw - mLblCol, colW = (midW - lblW) / MID_DAYS_UI;
   var mRows = [48, 30, 54, 44, 40];
   ctx.fillStyle = "#ffffff"; ctx.fillRect(mx, y, cw, midH);
   drawTextCenter(ctx, "중기", mx, y + 66, mLblCol, 38, "bold 25px 'Malgun Gothic', sans-serif", "#111");
@@ -1598,7 +1601,7 @@ function renderCanvas() {
   ctx.stroke();
 
   var mt = (apiData && apiData.midTerm) || [];
-  for (var d = 0; d < 11; d++) {
+  for (var d = 0; d < MID_DAYS_UI; d++) {
     var baseIt = mt[d] || { dateTitle:"-", subLabel:"", dow:"", amIcon:"sun", pmIcon:"sun", min:"", max:"", amPop:0, pmPop:0 };
     var ov = midOverrides[d] || {};
     var it = {
