@@ -1496,93 +1496,100 @@ async function handleShipApi(res, parsedUrl, keys) {
     let ncstMap = {};
     let fcstMap = {};
 
-    if (!isRecent) {
-      const asosUrl = `https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList?serviceKey=${kmaKey}&numOfRows=50&pageNo=1&dataType=JSON&dataCd=ASOS&dateCd=HR&startDt=${ymd}&startHh=00&endDt=${ymd}&endHh=23&stnIds=108`;
-      const asosRes = await fetchJsonSafe(asosUrl, 8000);
-      asosList = extractItems(asosRes.json);
-    } else {
-      const baseDt = ymd === todayYmd ? `${ymd}0200` : `${yesterdayYmd}2300`;
-      const vUrl = `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${kmaKey}&numOfRows=900&pageNo=1&dataType=JSON&base_date=${baseDt.slice(0, 8)}&base_time=${baseDt.slice(8)}&nx=60&ny=127`;
-      const vRes = await fetchJsonSafe(vUrl, 8000);
-      for (const it of extractItems(vRes.json)) {
-        if (it.fcstDate !== ymd) continue;
-        const hh = String(it.fcstTime).slice(0, 2);
-        if (!fcstMap[hh]) fcstMap[hh] = {};
-        fcstMap[hh][it.category] = it.fcstValue;
-      }
+   if (!isRecent) {
+    const asosUrl = `https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList?serviceKey=${kmaKey}&numOfRows=50&pageNo=1&dataType=JSON&dataCd=ASOS&dateCd=HR&startDt=${ymd}&startHh=00&endDt=${ymd}&endHh=23&stnIds=108`;
+    const asosRes = await fetchJsonSafe(asosUrl, 8000);
+    asosList = extractItems(asosRes.json);
+  } else {
+    const asosUrl = `https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList?serviceKey=${kmaKey}&numOfRows=50&pageNo=1&dataType=JSON&dataCd=ASOS&dateCd=HR&startDt=${ymd}&startHh=00&endDt=${ymd}&endHh=23&stnIds=108`;
+    const asosRes = await fetchJsonSafe(asosUrl, 5000);
+    asosList = extractItems(asosRes.json);
 
-      if (ymd === todayYmd) {
-        const curH = kstNow.getUTCHours();
-        const ncstPromises = [];
-        for (const t of times) {
-          const hhNum = Number(t.split(":")[0]);
-          if (hhNum <= curH) {
-            const hhStr = String(hhNum).padStart(2, "0");
-            const nUrl = `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?serviceKey=${kmaKey}&numOfRows=10&pageNo=1&dataType=JSON&base_date=${ymd}&base_time=${hhStr}00&nx=60&ny=127`;
-            ncstPromises.push(fetchJsonSafe(nUrl, 5000).then((r) => ({ hh: hhStr, items: extractItems(r.json) })));
-          }
+    const baseDt = ymd === todayYmd ? `${ymd}0200` : `${yesterdayYmd}2300`;
+    const vUrl = `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${kmaKey}&numOfRows=900&pageNo=1&dataType=JSON&base_date=${baseDt.slice(0, 8)}&base_time=${baseDt.slice(8)}&nx=60&ny=127`;
+    const vRes = await fetchJsonSafe(vUrl, 8000);
+    for (const it of extractItems(vRes.json)) {
+      if (it.fcstDate !== ymd) continue;
+      const hh = String(it.fcstTime).slice(0, 2);
+      if (!fcstMap[hh]) fcstMap[hh] = {};
+      fcstMap[hh][it.category] = it.fcstValue;
+    }
+
+    if (ymd === todayYmd) {
+      const curH = kstNow.getUTCHours();
+      const ncstPromises = [];
+      for (const t of times) {
+        const hhNum = Number(t.split(":")[0]);
+        if (hhNum <= curH) {
+          const hhStr = String(hhNum).padStart(2, "0");
+          const nUrl = `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?serviceKey=${kmaKey}&numOfRows=10&pageNo=1&dataType=JSON&base_date=${ymd}&base_time=${hhStr}00&nx=60&ny=127`;
+          ncstPromises.push(fetchJsonSafe(nUrl, 5000).then((r) => ({ hh: hhStr, items: extractItems(r.json) })));
         }
-        const nResults = await Promise.all(ncstPromises);
-        for (const nr of nResults) {
-          if (nr.items.length) {
-            ncstMap[nr.hh] = {};
-            for (const it of nr.items) ncstMap[nr.hh][it.category] = it.obsrValue;
-          }
+      }
+      const nResults = await Promise.all(ncstPromises);
+      for (const nr of nResults) {
+        if (nr.items.length) {
+          ncstMap[nr.hh] = {};
+          for (const it of nr.items) ncstMap[nr.hh][it.category] = it.obsrValue;
         }
       }
     }
+  }
 
-    const rows = times.map((t) => {
-      const [hhRaw, mmRaw] = t.split(":");
-      const hh = String(Number(hhRaw || 0)).padStart(2, "0");
-      const mm = String(Math.floor(Number(mmRaw || 0) / 10) * 10).padStart(2, "0");
-      const targetDamKey = `${ymd}${hh}${mm}`;
+  const rows = times.map((t) => {
+    const [hhRaw, mmRaw] = t.split(":");
+    const hh = String(Number(hhRaw || 0)).padStart(2, "0");
+    const mm = String(Math.floor(Number(mmRaw || 0) / 10) * 10).padStart(2, "0");
+    const targetDamKey = `${ymd}${hh}${mm}`;
 
-      let damVal = "-";
-      if (damList.length) {
-        const picked = pickClosestByYmdhm(damList, targetDamKey, "tototf");
-        if (picked && picked.tototf !== undefined && picked.tototf !== null && picked.tototf !== "") {
-          damVal = `${Math.round(Number(picked.tototf))}톤/초`;
-        }
+    let damVal = "-";
+    if (damList.length) {
+      const picked = pickClosestByYmdhm(damList, targetDamKey, "tototf");
+      if (picked && picked.tototf !== undefined && picked.tototf !== null && picked.tototf !== "") {
+        damVal = `${Math.round(Number(picked.tototf))}톤/초`;
       }
+    }
 
-      let weather = "맑음", vis = "20이상", windDir = "-", windSpd = "-";
+    let weather = "맑음", vis = "20이상", windDir = "-", windSpd = "-";
 
-      if (!isRecent && asosList.length) {
-        const targetAsos = `${dateStr} ${hh}:00`;
-        const row = asosList.find((a) => a.tm === targetAsos) || asosList.find((a) => String(a.tm || "").endsWith(` ${hh}:00`));
-        if (row) {
-          const rn = Number(row.rn || 0);
-          const dsnw = Number(row.dsnw || 0);
-          const dc10 = Number(row.dc10Tca || 0);
-          if (rn > 0 && dsnw > 0) weather = "비/눈";
-          else if (dsnw > 0) weather = "눈";
-          else if (rn > 0) weather = "비";
-          else if (dc10 >= 9) weather = "흐림";
-          else if (dc10 >= 6) weather = "구름많음";
-          else weather = "맑음";
+    const targetAsos = `${dateStr} ${hh}:00`;
+    const row = asosList.find((a) => a.tm === targetAsos || String(a.tm || "").endsWith(` ${hh}:00`));
+    if (row) {
+      const rn = Number(row.rn || 0);
+      const dsnw = Number(row.dsnw || 0);
+      const dc10 = Number(row.dc10Tca || 0);
+      const phenText = String(row.icsr || row.wc || row.phen || "").trim();
+      if (phenText) weather = phenText;
+      else if (rn > 0 && dsnw > 0) weather = "비/눈";
+      else if (dsnw > 0) weather = "눈";
+      else if (rn > 0) weather = "비";
+      else if (dc10 >= 9) weather = "흐림";
+      else if (dc10 >= 6) weather = "구름많음";
+      else weather = "맑음";
 
-          vis = formatShipVis(row.vs);
-          if (row.wd !== "" && row.wd != null) windDir = degToDir16Ko(row.wd);
-          if (row.ws !== "" && row.ws != null) windSpd = Number(row.ws).toFixed(1);
-        }
-      } else {
-        const n = ncstMap[hh];
-        const f = fcstMap[hh] || fcstMap[String(Math.floor(Number(hh) / 3) * 3).padStart(2, "0")] || {};
-        if (n) {
-          weather = skyPtyToShipWeather(f.SKY, n.PTY);
-          if (n.VEC !== undefined) windDir = degToDir16Ko(n.VEC);
-          if (n.WSD !== undefined) windSpd = Number(n.WSD).toFixed(1);
-        } else if (f) {
-          weather = skyPtyToShipWeather(f.SKY, f.PTY);
-          if (f.VEC !== undefined) windDir = degToDir16Ko(f.VEC);
-          if (f.WSD !== undefined) windSpd = Number(f.WSD).toFixed(1);
-        }
+      const rawVis = row.vs ?? row.vis;
+      if (rawVis !== undefined && rawVis !== null && String(rawVis).trim() !== "") {
+        const numVis = Number(rawVis);
+        vis = !isNaN(numVis) && numVis > 100 ? (numVis / 1000).toFixed(1) : formatShipVis(rawVis);
       }
+      if (row.wd !== "" && row.wd !== null && row.wd !== undefined) windDir = degToDir16Ko(row.wd);
+      if (row.ws !== "" && row.ws !== null && row.ws !== undefined) windSpd = Number(row.ws).toFixed(1);
+    } else {
+      const n = ncstMap[hh];
+      const f = fcstMap[hh] || fcstMap[String(Math.floor(Number(hh) / 3) * 3).padStart(2, "0")] || {};
+      if (n) {
+        weather = skyPtyToShipWeather(f.SKY, n.PTY);
+        if (n.VEC !== undefined) windDir = degToDir16Ko(n.VEC);
+        if (n.WSD !== undefined) windSpd = Number(n.WSD).toFixed(1);
+      } else if (f) {
+        weather = skyPtyToShipWeather(f.SKY, f.PTY);
+        if (f.VEC !== undefined) windDir = degToDir16Ko(f.VEC);
+        if (f.WSD !== undefined) windSpd = Number(f.WSD).toFixed(1);
+      }
+    }
 
-      return { time: `${hh}:${String(mmRaw || "00").padStart(2, "0")}`, weather, vis, windDir, windSpd, dam: damVal };
-    });
-
+    return { time: `${hh}:${String(mmRaw || "00").padStart(2, "0")}`, weather, vis, windDir, windSpd, dam: damVal };
+  });
     const dObj = new Date(`${dateStr}T00:00:00Z`);
     const dow = DAYS_KO[dObj.getUTCDay()];
     const [yy, mStr, dStr] = dateStr.split("-");
