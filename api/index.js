@@ -162,7 +162,6 @@ async function fetchHrfcoPath(key, path, timeoutMs = 3500) {
     return { ok: false, json: null, error: first?.name === "AbortError" ? "응답시간 초과" : String(first?.message || "HRFCO 호출 실패") };
   }
 }
-}
 
 function extractItems(json) {
   const raw = json?.response?.body?.items?.item ?? json?.body?.items?.item;
