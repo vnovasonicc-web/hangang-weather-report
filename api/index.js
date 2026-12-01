@@ -688,6 +688,29 @@ async function fetchPaldangDam(rawKey, now, targetDate, isHist) {
     return { ok: false, reason: "호출실패", detail: r10.error || "HRFCO 응답 지연" };
   } catch (e) { return { ok: false, reason: "통신오류", detail: String(e.message || e) }; }
 }
+async function fetchJamsugyoInfo(hrfcoKey, now, targetDate, isHist) {
+  if (isHist) {
+    const hWl = await fetchHrfcoJamsugyoWl(hrfcoKey, now, targetDate, true);
+    if (hWl.wl) return { ok: true, label: "연동완료", clearance: Math.max(0, DEFAULT_JAMSU_REF - Number(hWl.wl)).toFixed(2), waterLevel: hWl.wl, obsTime: hWl.obsTime, source: "hrfco_hist" };
+    return { ok: false, reason: "호출실패", detail: hWl.error || "잠수교 수위 조회 지연" };
+  }
+  const [directVal, wlObj] = await Promise.all([scrapeHangangJamsugyo(), fetchHrfcoJamsugyoWl(hrfcoKey, now, targetDate, false)]);
+  if (directVal) return { ok: true, label: "연동완료", clearance: directVal, waterLevel: wlObj.wl || "", obsTime: wlObj.obsTime || "", source: "hangang" };
+  if (wlObj.wl) return { ok: true, label: "연동완료", clearance: Math.max(0, DEFAULT_JAMSU_REF - Number(wlObj.wl)).toFixed(2), waterLevel: wlObj.wl, obsTime: wlObj.obsTime, source: "hrfco_calc" };
+  return { ok: false, reason: "호출실패", detail: wlObj.error || "잠수교 수위 조회 지연" };
+}
+
+async function scrapeHangangJamsugyo() {
+  for (const url of ["https://hangang.seoul.go.kr/www/main/waterLevel.layer", "https://hangang.seoul.go.kr/"]) {
+    try {
+      const res = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0 Chrome/126.0", "Accept-Language": "ko-KR,ko;q=0.9" } }, 2500);
+      if (!res.ok) continue;
+      const m = (await res.text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").match(/(?:통과높이|형하고)[^0-9]{0,25}(\d+\.\d+)/i);
+      if (m?.[1] && Number(m[1]) >= 4.0 && Number(m[1]) <= 11.5) return Number(m[1]).toFixed(2);
+    } catch {}
+  }
+  return "";
+}
 async function fetchHrfcoJamsugyoWl(rawKey, now, targetDate, isHist) {
   if (!rawKey) return { wl: "", obsTime: "", error: "HRFCO_API_KEY 필요" };
   const key = rawKey.trim(), ref = floor10Min(targetDate.getTime() > now.getTime() ? now : targetDate), tStr = fmtYmdhm(ref);
