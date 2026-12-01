@@ -306,8 +306,8 @@ function skyPtyToIcon(skyArr, ptyArr) {
  // 강수 없을 때: 흐림(4)이 절반 이상이면 cloud, 맑음(1)이 절반 초과면 sun, 그 외 partly(태양+구름)
   const cloudCnt = skys.filter((s) => s === 4).length;
   const sunCnt = skys.filter((s) => s === 1).length;
-  if (cloudCnt >= skys.length / 2) return "cloud";
-  if (sunCnt > skys.length / 2) return "sun";
+ if (sunCnt >= skys.length / 2) return "sun";
+  if (cloudCnt > skys.length / 2) return "cloud";
   return "partly";
 }
 
