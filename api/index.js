@@ -544,20 +544,17 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     const h = refNow.getUTCHours();
 
     const latestV = getLatestVilageBase(refNow);
-    const latestU = getLatestUltraBase(refNow);
     const needBackup = latestV.t !== "0200" && latestV.t !== "0500";
     const needNoon = h >= 11 && latestV.t !== "1100";
     const backupV = h >= 5 ? { d: refNow, t: "0500" } : { d: refNow, t: "0200" };
 
     const mkV = (d, t, rows = 2000) => `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst?serviceKey=${key}&numOfRows=${rows}&pageNo=1&dataType=JSON&base_date=${fmtYmd(d)}&base_time=${t}&nx=${SEOUL_NX}&ny=${SEOUL_NY}`;
-    const mkU = (d, t) => `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtFcst?serviceKey=${key}&numOfRows=100&pageNo=1&dataType=JSON&base_date=${fmtYmd(d)}&base_time=${t}&nx=${SEOUL_NX}&ny=${SEOUL_NY}`;
     const tmC = h >= 18 ? [{ d: refNow, fc: `${fmtYmd(refNow)}1800` }, { d: refNow, fc: `${fmtYmd(refNow)}0600` }]
       : h >= 6 ? [{ d: refNow, fc: `${fmtYmd(refNow)}0600` }, { d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}1800` }]
       : [{ d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}1800` }, { d: addDaysUtc(refNow, -1), fc: `${fmtYmd(addDaysUtc(refNow, -1))}0600` }];
 
-    let [vW, uW, vBackW, vNoonW, mid1, wrnW] = await Promise.all([
+    let [vW, vBackW, vNoonW, mid1, wrnW] = await Promise.all([
       fetchJsonSafe(mkV(latestV.d, latestV.t, 2000)),
-      fetchJsonSafe(mkU(latestU.d, latestU.t)),
       needBackup ? fetchJsonSafe(mkV(backupV.d, backupV.t, 600)) : Promise.resolve({ ok: false, json: null }),
       needNoon ? fetchJsonSafe(mkV(refNow, "1100", 400)) : Promise.resolve({ ok: false, json: null }),
       fetchMidPair(key, tmC[0].fc),
@@ -570,6 +567,11 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       vW = await fetchJsonSafe(mkV(prevV.d, prevV.t, 2000));
       vItems = extractItems(vW.json);
     }
+    if (!vItems.length) {
+      const prevV2 = getLatestVilageBase(addMinutesUtc(refNow, -360));
+      vW = await fetchJsonSafe(mkV(prevV2.d, prevV2.t, 2000));
+      vItems = extractItems(vW.json);
+    }
     if (!vItems.length && refNow !== now) {
       const nowV = getLatestVilageBase(now);
       vW = await fetchJsonSafe(mkV(nowV.d, nowV.t, 2000));
@@ -577,7 +579,6 @@ async function fetchKmaAll(rawKey, now, targetDate) {
     }
     if (!vItems.length) return { ok: false, reason: "호출오류", detail: vW.rawError || vW.json?.response?.header?.resultMsg || "단기예보 응답 없음" };
 
-    const uItems = extractItems(uW?.json);
     const vBackItems = extractItems(vBackW?.json);
     const vNoonItems = extractItems(vNoonW?.json);
 
@@ -601,13 +602,13 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       }
     }
 
-   const targetYmd = fmtYmd(targetDate);
+    const targetYmd = fmtYmd(targetDate);
 
     const byDate = {};
     const ensureDay = (d) => {
       if (!byDate[d]) {
         byDate[d] = {
-          tmn: null, tmx: null, tmps: [], pmTmps: [], vecs: [], wsds: [],
+          tmn: null, tmx: null, tmps: [], vecs: [], wsds: [],
           amSky: [], amPty: [], amPop: [],
           pmSky: [], pmPty: [], pmPop: [], pmPop12: [],
         };
@@ -615,26 +616,28 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       return byDate[d];
     };
 
-    if (uItems.length) {
-      const tb = ensureDay(targetYmd);
-      const uAmSky = [], uAmPty = [], uPmSky = [], uPmPty = [], uPmTmps = [];
-      for (const it of uItems) {
-        if (it.fcstDate !== targetYmd) continue;
-        const t = Number(it.fcstTime), val = Number(it.fcstValue);
-        if (it.category === "T1H" && t >= 1200) uPmTmps.push(val);
-        if (t >= 600 && t < 1200) {
-          if (it.category === "SKY") uAmSky.push(val);
-          if (it.category === "PTY") uAmPty.push(val);
-        } else if (t >= 1200 && t <= 2300) {
-          if (it.category === "SKY") uPmSky.push(val);
-          if (it.category === "PTY") uPmPty.push(val);
+    for (const it of vItems) {
+      const d = it.fcstDate;
+      const b = ensureDay(d), t = Number(it.fcstTime), val = it.fcstValue;
+
+      if (it.category === "TMN") b.tmn = Math.round(Number(val));
+      if (it.category === "TMX") b.tmx = Math.round(Number(val));
+      if (it.category === "TMP") b.tmps.push(Number(val));
+      if (it.category === "VEC" && t >= 900 && t <= 1800) b.vecs.push(Number(val));
+      if (it.category === "WSD" && t >= 900 && t <= 1800) b.wsds.push(Number(val));
+
+      if (t >= 600 && t < 1200) {
+        if (it.category === "SKY") b.amSky.push(Number(val));
+        if (it.category === "PTY") b.amPty.push(Number(val));
+        if (it.category === "POP") b.amPop.push(Number(val));
+      } else if (t >= 1200 && t <= 2300) {
+        if (it.category === "SKY") b.pmSky.push(Number(val));
+        if (it.category === "PTY") b.pmPty.push(Number(val));
+        if (it.category === "POP") {
+          if (t === 1200) b.pmPop12.push(Number(val));
+          else if (d === targetYmd || t <= 1800) b.pmPop.push(Number(val));
         }
       }
-      if (uAmSky.length) tb.amSky = uAmSky;
-      if (uAmPty.length) tb.amPty = uAmPty;
-      if (uPmSky.length) tb.pmSky = uPmSky;
-      if (uPmPty.length) tb.pmPty = uPmPty;
-      if (uPmTmps.length) tb.pmTmps = uPmTmps;
     }
 
     // 오늘 최고기온(TMX)은 11시 발표분 우선 보완
@@ -673,12 +676,9 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       const dt = addDaysUtc(targetDate, off), b = byDate[fmtYmd(dt)] || {};
       const vec = b.vecs?.length ? b.vecs[Math.floor(b.vecs.length / 2)] : 270;
       const wsd = b.wsds?.length ? Math.max(1, Math.round(b.wsds.reduce((a, c) => a + c, 0) / b.wsds.length)) : 1;
-      const dayMin = (off === 0 && b.pmTmps?.length)
-        ? Math.round(Math.min(...b.pmTmps))
-        : (b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : ""));
       return {
         label: `${lbl} (${DAYS_KO[dt.getUTCDay()]})`,
-        min: dayMin,
+        min: b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : ""),
         max: b.tmx ?? (b.tmps?.length ? Math.round(Math.max(...b.tmps)) : ""),
         wind: `${degToDirKo(vec)} / ${wsd < 4 ? "약" : wsd < 9 ? "약간 강" : "강"}`,
         warning: off === 0 ? warningText : "없음",
@@ -717,15 +717,11 @@ async function fetchKmaAll(rawKey, now, targetDate) {
           pmPopVal = Number(landItem[`rnSt${midIdx}Pm`]);
         }
 
-        const calcMin = (off === 0 && b.pmTmps?.length)
-          ? Math.round(Math.min(...b.pmTmps))
-          : (b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : fallbackMin));
-
         midTerm.push({
           dateTitle, subLabel, dow,
           amIcon,
           pmIcon,
-          min: calcMin,
+          min: b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : fallbackMin),
           max: b.tmx ?? (b.tmps?.length ? Math.round(Math.max(...b.tmps)) : fallbackMax),
           amPop: hasShortAm ? (b.amPop.length ? Math.max(...b.amPop) : 0) : (off === 0 ? "-" : (landItem?.[`rnSt${midIdx}Am`] ?? 0)),
           pmPop: pmPopVal,
