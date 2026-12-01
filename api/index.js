@@ -145,10 +145,11 @@ async function fetchJsonSafe(url, timeoutMs = 8000) {
   }
 }
 
-async function fetchHrfcoPath(key, path, timeoutMs = 4500) {
-  const urls = [`http://api.hrfco.go.kr/${key}${path}`, `https://api.hrfco.go.kr/${key}${path}`];
+async function fetchHrfcoPath(key, path, timeoutMs = 7500) {
+  const cleanKey = String(key || "").trim();
+  const urls = [`https://api.hrfco.go.kr/${cleanKey}${path}`, `http://api.hrfco.go.kr/${cleanKey}${path}`];
   const tryOne = async (u) => {
-    const res = await fetchWithTimeout(u, { headers: { "User-Agent": "Mozilla/5.0" } }, timeoutMs);
+    const res = await fetchWithTimeout(u, { headers: { "User-Agent": "Mozilla/5.0", "Accept": "application/json" } }, timeoutMs);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     if (!json || !Array.isArray(json.content)) throw new Error("빈 응답");
@@ -156,9 +157,13 @@ async function fetchHrfcoPath(key, path, timeoutMs = 4500) {
   };
   try {
     return { ok: true, json: await Promise.any(urls.map(tryOne)), error: null };
-  } catch (agg) {
-    const first = (agg?.errors || [agg])[0];
-    return { ok: false, json: null, error: first?.name === "AbortError" ? "응답시간 초과" : String(first?.message || "HRFCO 호출 실패") };
+  } catch {
+    await sleep(300);
+    try {
+      return { ok: true, json: await tryOne(urls[0]), error: null };
+    } catch (e2) {
+      return { ok: false, json: null, error: e2?.name === "AbortError" ? "응답시간 초과" : String(e2?.message || "HRFCO 호출 실패") };
+    }
   }
 }
 
