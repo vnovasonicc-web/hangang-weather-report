@@ -271,7 +271,14 @@ function parseSeoulWarnings(t6) {
 }
 
 const degToDirKo = (deg) => ["북풍", "북동풍", "동풍", "남동풍", "남풍", "남서풍", "서풍", "북서풍"][Math.round(((Number(deg) % 360) / 45)) % 8] || "서풍";
-
+function getLatestVilageBase(refDate) {
+  const adj = addMinutesUtc(refDate, -15);
+  const h = adj.getUTCHours();
+  const slots = [2, 5, 8, 11, 14, 17, 20, 23];
+  let picked = -1;
+  for (const s of slots) { if (h >= s) picked = s; }
+  return picked < 0 ? { d: addDaysUtc(adj, -1), t: "2300" } : { d: adj, t: String(picked).padStart(2, "0") + "00" };
+}
 function getLatestNcstBase(refDate) {
   const adj = addMinutesUtc(refDate, -10);
   return { d: adj, t: String(adj.getUTCHours()).padStart(2, "0") + "00" };
