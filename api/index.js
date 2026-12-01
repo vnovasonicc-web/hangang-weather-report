@@ -671,19 +671,22 @@ async function fetchPaldangDam(rawKey, now, targetDate, isHist) {
   const key = rawKey.trim(), ref = floor10Min(targetDate.getTime() > now.getTime() ? now : targetDate), tStr = fmtYmdhm(ref);
   let lastErr = "HRFCO 응답 지연";
   try {
-    const r10 = await fetchHrfcoPath(key, `/dam/list/10M/${PALDANG_DAM_CODE}/${fmtYmdhm(addMinutesUtc(ref, -120))}/${tStr}.json`, 4500);
+    const rangePath = `/dam/list/10M/${PALDANG_DAM_CODE}/${fmtYmdhm(addMinutesUtc(ref, -120))}/${tStr}.json`;
+    const [r10, latest] = await Promise.all([
+      fetchHrfcoPath(key, rangePath, 3500),
+      !isHist ? fetchHrfcoPath(key, `/dam/list/10M.json`, 3500) : Promise.resolve({ ok: false }),
+    ]);
+
     if (r10.ok) {
       const picked = pickClosestByYmdhm(r10.json?.content, tStr, "tototf");
       if (picked) { const v = Math.round(Number(picked.tototf)); return { ok: true, value: isNaN(v) ? String(picked.tototf) : String(v), obsTime: formatObsTime(picked.ymdhm) }; }
-    } else lastErr = r10.error;
+    } else if (r10.error) lastErr = r10.error;
 
-    if (!isHist) {
-      const latest = await fetchHrfcoPath(key, `/dam/list/10M.json`, 4500);
-      if (latest.ok) {
-        const p = (latest.json?.content || []).find((d) => String(d.dmobscd) === PALDANG_DAM_CODE);
-        if (p) { const v = Math.round(Number(p.tototf)); return { ok: true, value: isNaN(v) ? String(p.tototf) : String(v), obsTime: formatObsTime(p.ymdhm) }; }
-      } else lastErr = latest.error;
-    }
+    if (!isHist && latest.ok) {
+      const p = (latest.json?.content || []).find((d) => String(d.dmobscd) === PALDANG_DAM_CODE);
+      if (p) { const v = Math.round(Number(p.tototf)); return { ok: true, value: isNaN(v) ? String(p.tototf) : String(v), obsTime: formatObsTime(p.ymdhm) }; }
+    } else if (!isHist && latest.error) lastErr = latest.error;
+
     return { ok: false, reason: "호출실패", detail: lastErr };
   } catch (e) { return { ok: false, reason: "통신오류", detail: String(e.message || e) }; }
 }
