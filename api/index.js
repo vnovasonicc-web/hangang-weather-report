@@ -187,21 +187,24 @@ async function fetchJsonSafe(url, timeoutMs = 8000) {
   }
 }
 
-async function fetchHrfcoPath(key, path, timeoutMs = 5500) {
-  const urls = [`http://api.hrfco.go.kr/${key}${path}`, `https://api.hrfco.go.kr/${key}${path}`];
+async function fetchHrfcoPath(key, path, timeoutMs = 9000) {
+  const urls = [`https://api.hrfco.go.kr/${key}${path}`, `http://api.hrfco.go.kr/${key}${path}`];
   let lastErr = "HRFCO 호출 실패";
   for (const u of urls) {
-    try {
-      const res = await fetchWithTimeout(u, { headers: { "User-Agent": "Mozilla/5.0" } }, timeoutMs);
-      if (res.ok) {
-        const json = await res.json();
-        if (json && Array.isArray(json.content)) return { ok: true, json, error: null };
-        lastErr = "빈 응답";
-      } else {
-        lastErr = `HTTP ${res.status}`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetchWithTimeout(u, { headers: { "User-Agent": "Mozilla/5.0" } }, timeoutMs);
+        if (res.ok) {
+          const json = await res.json();
+          if (json && Array.isArray(json.content)) return { ok: true, json, error: null };
+          lastErr = "빈 응답";
+        } else {
+          lastErr = `HTTP ${res.status}`;
+        }
+      } catch (e) {
+        lastErr = e?.name === "AbortError" ? "응답시간 초과" : String(e.message || e);
       }
-    } catch (e) {
-      lastErr = e?.name === "AbortError" ? "응답시간 초과" : String(e.message || e);
+      if (attempt === 0) await sleep(250);
     }
   }
   return { ok: false, json: null, error: lastErr };
@@ -589,13 +592,13 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       }
     }
 
-    const targetYmd = fmtYmd(targetDate);
+   const targetYmd = fmtYmd(targetDate);
 
     const byDate = {};
     const ensureDay = (d) => {
       if (!byDate[d]) {
         byDate[d] = {
-          tmn: null, tmx: null, tmps: [], vecs: [], wsds: [],
+          tmn: null, tmx: null, tmps: [], pmTmps: [], vecs: [], wsds: [],
           amSky: [], amPty: [], amPop: [],
           pmSky: [], pmPty: [], pmPop: [], pmPop12: [],
         };
@@ -609,7 +612,10 @@ async function fetchKmaAll(rawKey, now, targetDate) {
 
       if (it.category === "TMN") b.tmn = Math.round(Number(val));
       if (it.category === "TMX") b.tmx = Math.round(Number(val));
-      if (it.category === "TMP") b.tmps.push(Number(val));
+      if (it.category === "TMP") {
+        b.tmps.push(Number(val));
+        if (t >= 1200) b.pmTmps.push(Number(val));
+      }
       if (it.category === "VEC" && t >= 900 && t <= 1800) b.vecs.push(Number(val));
       if (it.category === "WSD" && t >= 900 && t <= 1800) b.wsds.push(Number(val));
 
@@ -663,9 +669,12 @@ async function fetchKmaAll(rawKey, now, targetDate) {
       const dt = addDaysUtc(targetDate, off), b = byDate[fmtYmd(dt)] || {};
       const vec = b.vecs?.length ? b.vecs[Math.floor(b.vecs.length / 2)] : 270;
       const wsd = b.wsds?.length ? Math.max(1, Math.round(b.wsds.reduce((a, c) => a + c, 0) / b.wsds.length)) : 1;
+      const dayMin = (off === 0 && b.pmTmps?.length)
+        ? Math.round(Math.min(...b.pmTmps))
+        : (b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : ""));
       return {
         label: `${lbl} (${DAYS_KO[dt.getUTCDay()]})`,
-        min: b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : ""),
+        min: dayMin,
         max: b.tmx ?? (b.tmps?.length ? Math.round(Math.max(...b.tmps)) : ""),
         wind: `${degToDirKo(vec)} / ${wsd < 4 ? "약" : wsd < 9 ? "약간 강" : "강"}`,
         warning: off === 0 ? warningText : "없음",
@@ -688,9 +697,12 @@ async function fetchKmaAll(rawKey, now, targetDate) {
         let amIcon = hasShortAm
           ? skyPtyToIcon(b.amSky, b.amPty)
           : (off === 0 ? "none" : wfTextToIcon(landItem?.[`wf${midIdx}Am`] || landItem?.[`wf${midIdx}`] || "구름많음"));
-        const pmIcon = hasShortPm
+        let pmIcon = hasShortPm
           ? skyPtyToIcon(b.pmSky, b.pmPty)
           : wfTextToIcon(landItem?.[`wf${midIdx}Pm`] || landItem?.[`wf${midIdx}`] || "구름많음");
+        if (off === 0 && pmIcon === "sun" && (b.pmSky || []).some((s) => s >= 2)) {
+          pmIcon = "partly";
+        }
         if (amIcon === "rain" && pmIcon === "sun") amIcon = "rain_sun";
 
         const fallbackMin = taItem?.[`taMin${midIdx}`] ?? "";
@@ -701,11 +713,15 @@ async function fetchKmaAll(rawKey, now, targetDate) {
           pmPopVal = Number(landItem[`rnSt${midIdx}Pm`]);
         }
 
+        const calcMin = (off === 0 && b.pmTmps?.length)
+          ? Math.round(Math.min(...b.pmTmps))
+          : (b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : fallbackMin));
+
         midTerm.push({
           dateTitle, subLabel, dow,
           amIcon,
           pmIcon,
-          min: b.tmn ?? (b.tmps?.length ? Math.round(Math.min(...b.tmps)) : fallbackMin),
+          min: calcMin,
           max: b.tmx ?? (b.tmps?.length ? Math.round(Math.max(...b.tmps)) : fallbackMax),
           amPop: hasShortAm ? (b.amPop.length ? Math.max(...b.amPop) : 0) : (off === 0 ? "-" : (landItem?.[`rnSt${midIdx}Am`] ?? 0)),
           pmPop: pmPopVal,
